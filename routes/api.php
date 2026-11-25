@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\DefensivePlayParameterController;
 use App\Http\Controllers\Api\BenchPlayerController;
 use App\Http\Controllers\Api\BroadCastScoreController;
 use App\Http\Controllers\Api\MatchPlaysController;
+use App\Http\Controllers\Api\WordPressSubscriptionSyncController;
 use App\Http\Controllers\QBController;
 use App\Http\Controllers\PersionalGroupingController;
 
@@ -332,11 +333,15 @@ Route::middleware(['auth:sanctum', 'ensure.active'])->group(function () {
 });
 
 // start-game-mode
-Route::post('/register', [AuthController::class, 'register']);
+// Public dashboard self-registration is disabled: accounts are provisioned
+// from a verified WordPress subscription purchase instead (see
+// WordPressUserProvisioningService / WordPressSubscriptionSyncController).
+// Route::post('/register', [AuthController::class, 'register']);
+// Route::post('/signup-request', [AuthController::class, 'signupRequest']);
+Route::post('/integrations/wordpress/subscription', [WordPressSubscriptionSyncController::class, 'sync'])
+    ->middleware('verify.wordpress.secret');
 Route::post('/login', [AuthController::class, 'login']);
-Route::post('/signup-request', [AuthController::class, 'signupRequest']);
 Route::get('/approve-user/{id}', [AuthController::class, 'approveUser'])->middleware(['auth:sanctum', 'permission:pending_user.approve']);
 Route::post('/verify-code', [AuthController::class, 'verifyCode']);
-Route::post('/login', [AuthController::class, 'login']);
 Route::post('/forget-password',[AuthController::class,'forgotPassword'])->name('forget.change');
 Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('password.reset');

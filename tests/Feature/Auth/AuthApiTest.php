@@ -29,19 +29,73 @@ class AuthApiTest extends TestCase
      * SIGNUP & PENDING USER
      * --------------------------- */
 
+    /**
+     * Public dashboard self-registration is disabled: accounts now come from
+     * a verified WordPress subscription purchase instead (see
+     * WordPressUserProvisioningService). Both legacy public signup routes
+     * must stay gone.
+     */
     /** @test */
-    public function signup_request_creates_pending_user()
+    public function public_registration_endpoints_are_disabled()
     {
-        $response = $this->postJson('/api/signup-request', [
+        $this->postJson('/api/register', [
+            'name' => 'Test User',
+            'email' => 'register@test.com',
+            'password' => '12345678',
+        ])->assertStatus(404);
+
+        $this->postJson('/api/signup-request', [
             'name' => 'Test User',
             'email' => 'signup@test.com',
-            'password' => '12345678'
+            'password' => '12345678',
+        ])->assertStatus(404);
+
+        $this->assertDatabaseMissing('users', ['email' => 'register@test.com']);
+        $this->assertDatabaseMissing('pending_user_requests', ['email' => 'signup@test.com']);
+    }
+
+    /**
+     * EnsureUserIsActive now gates on 'approved' (not just 'inactive'), so a
+     * token that outlived its status - e.g. an admin flips someone back to
+     * pending/rejected after login - loses access immediately, not just at
+     * the next login attempt.
+     */
+    /** @test */
+    public function unapproved_user_with_a_valid_token_cannot_reach_protected_routes()
+    {
+        $pending = User::create([
+            'name' => 'Pending',
+            'email' => 'pending-token@test.com',
+            'password' => Hash::make('12345678'),
+            'role' => 'head_coach',
+            'status' => 'pending',
+        ]);
+
+        $response = $this->actingAs($pending, 'sanctum')->postJson('/api/profile-update', [
+            'name' => 'Pending',
+            'email' => 'pending-token@test.com',
+        ]);
+
+        $response->assertStatus(401)->assertJson(['force_logout' => true]);
+    }
+
+    /** @test */
+    public function approved_user_can_reach_protected_routes()
+    {
+        $user = User::create([
+            'name' => 'Approved',
+            'email' => 'approved-token@test.com',
+            'password' => Hash::make('12345678'),
+            'role' => 'head_coach',
+            'status' => 'approved',
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')->postJson('/api/profile-update', [
+            'name' => 'Approved',
+            'email' => 'approved-token@test.com',
         ]);
 
         $response->assertStatus(200);
-        $this->assertDatabaseHas('pending_user_requests', [
-            'email' => 'signup@test.com'
-        ]);
     }
 
     /** @test */

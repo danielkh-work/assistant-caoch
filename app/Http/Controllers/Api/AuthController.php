@@ -383,6 +383,7 @@ class AuthController extends Controller
                 'email'         => $request->email,
                 'password'      => bcrypt('12345678'),
                 'role'          => 'qb',
+                'status'        => 'approved',
                 'head_coach_id' => $headCoach->id,
                 'sport_id' => $headCoach->sport_id,
                 'is_subscribe' => $headCoach->is_subscribe,

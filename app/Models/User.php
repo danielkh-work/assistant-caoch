@@ -33,6 +33,7 @@ class User extends Authenticatable
         'role',
         'status',
         'subscription_id',
+        'external_customer_id',
         'image','is_subscribed',
         'code',
         'encrypted_password',
@@ -56,6 +57,11 @@ class User extends Authenticatable
     public function leagueTeam()
     {
         return $this->belongsTo(LeagueTeam::class, 'team_id');
+    }
+
+    public function wordpressSubscriptions()
+    {
+        return $this->hasMany(WordPressSubscription::class);
     }
     /**
      * The attributes that should be hidden for serialization.

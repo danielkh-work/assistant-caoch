@@ -45,7 +45,9 @@ Route::get('/test-ethereal', function () {
     }
 });
 
-Auth::routes();
+// Self-registration disabled dashboard-wide; admin panel accounts are
+// provisioned internally, dashboard users via the WordPress subscription flow.
+Auth::routes(['register' => false]);
 Route::get('/send-message', function () {
     
     broadcast(new MessageSent(['msg' => 'broadcast is working']));
