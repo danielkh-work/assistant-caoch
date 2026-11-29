@@ -303,4 +303,57 @@ class SubscriptionEligibilityServiceTest extends TestCase
 
         $this->assertTrue(app(SubscriptionEligibilityService::class)->isEligible($user->fresh()));
     }
+
+    /**
+     * Phase 6: WooCommerce Stripe Gateway (no WooCommerce Subscriptions)
+     * provisions via a PaymentIntent-mode row - no external_subscription_id
+     * at all, a plan_key instead of a Stripe Price id, append-only across
+     * renewals. This service was built entirely against the Subscription
+     * shape; this proves it needed zero changes for the new row shape, since
+     * it only ever reads status/payment_status/last_paid_through_at.
+     */
+    /** @test */
+    public function a_payment_intent_mode_row_is_eligible_identically_to_a_subscription_mode_row()
+    {
+        $user = $this->headCoach();
+        WordPressSubscription::create([
+            'user_id' => $user->id,
+            'external_customer_id' => 'cus_'.uniqid(),
+            'external_subscription_id' => null,
+            'external_payment_reference' => 'pi_'.uniqid(),
+            'plan' => 'Monthly',
+            'plan_key' => 'monthly',
+            'payment_type' => 'payment_intent',
+            'status' => 'active',
+            'payment_status' => 'paid',
+            'starts_at' => now(),
+            'expires_at' => now()->addDays(30),
+            'last_paid_through_at' => now()->addDays(30),
+        ]);
+
+        $this->assertTrue(app(SubscriptionEligibilityService::class)->isEligible($user));
+    }
+
+    /** @test */
+    public function a_payment_intent_mode_rows_expiry_is_grace_period_eligible_the_same_way()
+    {
+        SystemSetting::setInt('subscription_grace_period_days', 5, null);
+
+        $user = $this->headCoach();
+        WordPressSubscription::create([
+            'user_id' => $user->id,
+            'external_customer_id' => 'cus_'.uniqid(),
+            'external_payment_reference' => 'pi_'.uniqid(),
+            'plan' => 'Monthly',
+            'plan_key' => 'monthly',
+            'payment_type' => 'payment_intent',
+            'status' => 'active',
+            'payment_status' => 'paid',
+            'starts_at' => now()->subDays(33),
+            'expires_at' => now()->subDays(3),
+            'last_paid_through_at' => now()->subDays(3),
+        ]);
+
+        $this->assertTrue(app(SubscriptionEligibilityService::class)->isEligible($user));
+    }
 }
