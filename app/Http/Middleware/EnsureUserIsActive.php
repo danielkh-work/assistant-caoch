@@ -28,6 +28,20 @@ class EnsureUserIsActive
             ], STATUS_CODE_NOTAUTHORISED);
         }
 
+        // Centralized approval gate: a token can outlive the status it was
+        // issued under (e.g. an admin flips an already-logged-in user back
+        // to pending/rejected after the fact), and login() alone can't catch
+        // that. Everything behind this middleware requires 'approved'.
+        if ($user instanceof User && $user->status !== 'approved' && $user->status !== 'inactive') {
+            $user->currentAccessToken()?->delete();
+
+            return response()->json([
+                'status' => STATUS_CODE_NOTAUTHORISED,
+                'message' => 'Your account is not approved yet.',
+                'force_logout' => true,
+            ], STATUS_CODE_NOTAUTHORISED);
+        }
+
         return $next($request);
     }
 }

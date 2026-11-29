@@ -1,0 +1,56 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * A subscription purchased through the WordPress frontend, synced in by
+ * WordPressUserProvisioningService. Deliberately separate from
+ * SubscriptionPlan/PackageSubscription, which are the existing in-app
+ * (manual, no live Stripe) plan-picker tables - this one is keyed by the
+ * external customer/subscription ids so repeated sync calls stay idempotent.
+ */
+class WordPressSubscription extends Model
+{
+    use HasFactory;
+
+    // Eloquent's snake_case guess for "WordPressSubscription" is
+    // word_press_subscriptions (every capital starts a new word) - not the
+    // table name from the migration.
+    protected $table = 'wordpress_subscriptions';
+
+    protected $fillable = [
+        'user_id',
+        'external_customer_id',
+        'external_subscription_id',
+        'external_payment_reference',
+        'plan',
+        'status',
+        'payment_status',
+        'starts_at',
+        'expires_at',
+        'stripe_event_created_at',
+        'last_paid_through_at',
+    ];
+
+    protected $casts = [
+        'starts_at' => 'datetime',
+        'expires_at' => 'datetime',
+        'stripe_event_created_at' => 'datetime',
+        'last_paid_through_at' => 'datetime',
+    ];
+
+    public function user()
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function isActive(): bool
+    {
+        return $this->status === 'active'
+            && $this->payment_status === 'paid'
+            && (! $this->expires_at || $this->expires_at->isFuture());
+    }
+}

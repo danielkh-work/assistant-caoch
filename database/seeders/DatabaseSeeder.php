@@ -23,6 +23,7 @@ class DatabaseSeeder extends Seeder
             PlaysSeeder::class,
             RolesAndPermissionsSeeder::class,
             UserTypeRolesSeeder::class,
+            SuperAdminRoleSeeder::class,
         ]);
         
         // \App\Models\User::factory(10)->create();

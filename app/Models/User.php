@@ -33,6 +33,7 @@ class User extends Authenticatable
         'role',
         'status',
         'subscription_id',
+        'external_customer_id',
         'image','is_subscribed',
         'code',
         'encrypted_password',
@@ -57,6 +58,11 @@ class User extends Authenticatable
     {
         return $this->belongsTo(LeagueTeam::class, 'team_id');
     }
+
+    public function wordpressSubscriptions()
+    {
+        return $this->hasMany(WordPressSubscription::class);
+    }
     /**
      * The attributes that should be hidden for serialization.
      *
@@ -77,7 +83,23 @@ class User extends Authenticatable
         'email_verified_at' => 'datetime',
         'password' => 'hashed',
         'is_loggin' => 'boolean',
+        'subscription_access_override' => 'boolean',
+        'subscription_override_updated_at' => 'datetime',
     ];
+
+    /**
+     * The only writer of subscription_access_override - deliberately not in
+     * $fillable, so no mass-assignment path (API input, WordPress sync
+     * payload, etc.) can flip it. Only SubscriptionAdminController, gated by
+     * the subscription.override.manage permission, calls this.
+     */
+    public function setSubscriptionOverride(bool $enabled, int $changedByUserId): void
+    {
+        $this->subscription_access_override = $enabled;
+        $this->subscription_override_updated_by = $changedByUserId;
+        $this->subscription_override_updated_at = now();
+        $this->save();
+    }
 
        public static function generateUniqueCode()
     {

@@ -1,0 +1,95 @@
+{
+  "info": {
+    "name": "Dashboard WordPress/Stripe Integration",
+    "description": "Dummy credentials only - replace {{integration_secret}} with the real WORDPRESS_SYNC_SECRET and {{base_url}} with the real dashboard domain before use. Never commit real values back into this file.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://dashboard.example.com" },
+    { "key": "integration_secret", "value": "dummy-shared-secret-replace-me" }
+  ],
+  "item": [
+    {
+      "name": "Register/renew a subscription - new account",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+          "host": ["{{base_url}}"],
+          "path": ["api", "integrations", "wordpress", "subscription"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_subscription_id\": \"sub_dummy456\",\n  \"external_payment_reference\": \"pi_dummy789\",\n  \"initial_password\": \"the-password-the-user-chose-on-wordpress\"\n}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Register/renew - without initial_password (fallback path)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+          "host": ["{{base_url}}"],
+          "path": ["api", "integrations", "wordpress", "subscription"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_subscription_id\": \"sub_dummy456\"\n}"
+        },
+        "description": "No initial_password - account is still created/renewed; the user resets their password via the dashboard's Forgot Password flow before first login."
+      },
+      "response": []
+    },
+    {
+      "name": "Missing/invalid secret -> 401",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+          "host": ["{{base_url}}"],
+          "path": ["api", "integrations", "wordpress", "subscription"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_subscription_id\": \"sub_dummy456\"\n}"
+        },
+        "description": "Expect 401 - the X-Integration-Secret header is intentionally omitted here to demonstrate the error response."
+      },
+      "response": []
+    },
+    {
+      "name": "Validation failure -> 422 (missing required fields)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+          "host": ["{{base_url}}"],
+          "path": ["api", "integrations", "wordpress", "subscription"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"coach@example.com\"\n}"
+        },
+        "description": "Expect 422 - name/external_customer_id/external_subscription_id are missing."
+      },
+      "response": []
+    }
+  ]
+}
