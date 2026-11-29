@@ -33,6 +33,10 @@ class WordPressSubscription extends Model
         'expires_at',
         'stripe_event_created_at',
         'last_paid_through_at',
+        'plan_key',
+        'payment_type',
+        'payment_amount',
+        'payment_currency',
     ];
 
     protected $casts = [

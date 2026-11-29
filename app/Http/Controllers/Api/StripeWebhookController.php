@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\StripeWebhookEvent;
+use App\Services\StripePaymentVerifier;
 use App\Services\StripeService;
 use App\Services\StripeSubscriptionResolver;
 use App\Services\WordPressUserProvisioningService;
@@ -42,11 +43,18 @@ class StripeWebhookController extends Controller
         'invoice.paid',
         'invoice.payment_failed',
         'checkout.session.completed',
+        // WooCommerce Stripe Gateway's actual event shape (no WooCommerce
+        // Subscriptions plugin - see StripePaymentVerifier's class doc).
+        // Reconciliation only, not a provisioning path - see process().
+        'payment_intent.succeeded',
+        'payment_intent.payment_failed',
+        'charge.refunded',
     ];
 
     public function __construct(
         private StripeService $stripe,
         private StripeSubscriptionResolver $resolver,
+        private StripePaymentVerifier $paymentVerifier,
         private WordPressUserProvisioningService $provisioning,
     ) {
     }
@@ -128,6 +136,23 @@ class StripeWebhookController extends Controller
 
     private function process(\Stripe\Event $event): void
     {
+        if ($event->type === 'charge.refunded') {
+            $this->processRefund($event);
+
+            return;
+        }
+
+        if (str_starts_with($event->type, 'payment_intent.')) {
+            $this->processPaymentIntent($event);
+
+            return;
+        }
+
+        $this->processSubscriptionEvent($event);
+    }
+
+    private function processSubscriptionEvent(\Stripe\Event $event): void
+    {
         $object = $event->data->object;
         $subscriptionId = $this->extractSubscriptionId($event->type, $object);
 
@@ -154,5 +179,47 @@ class StripeWebhookController extends Controller
             snapshot: $snapshot,
             stripeEventCreatedAt: Carbon::createFromTimestamp($event->created),
         );
+    }
+
+    /**
+     * Reconciliation only - see StripePaymentVerifier's class doc for why a
+     * bare PaymentIntent can never grant access on its own (no plan key).
+     */
+    private function processPaymentIntent(\Stripe\Event $event): void
+    {
+        $paymentIntentId = $event->data->object->id;
+
+        $paymentIntent = $this->stripe->retrievePaymentIntent($paymentIntentId);
+        $verifiedPayment = $this->paymentVerifier->verify($paymentIntent);
+
+        if ($verifiedPayment['succeeded']) {
+            $this->provisioning->recordPaymentForReconciliation($paymentIntentId, $verifiedPayment);
+        }
+    }
+
+    /**
+     * Unlike a fresh payment, a refund always targets a payment that was
+     * already provisioned (via the registration API call), so this can
+     * safely act alone - see WordPressUserProvisioningService::applyRefund().
+     */
+    private function processRefund(\Stripe\Event $event): void
+    {
+        $charge = $event->data->object;
+        $paymentIntentId = is_string($charge->payment_intent) ? $charge->payment_intent : ($charge->payment_intent->id ?? null);
+
+        if (! $paymentIntentId) {
+            Log::warning('Stripe webhook: refund event with no payment_intent id.', ['event_id' => $event->id]);
+
+            return;
+        }
+
+        // charge.refunded's own amount/amount_refunded, not re-fetched - this
+        // event is already Stripe-signature-verified, and these are
+        // immutable historical facts about this one charge, not a snapshot
+        // that a later event could supersede (unlike a subscription's
+        // current status/period).
+        $isFullyRefunded = (bool) $charge->refunded || $charge->amount_refunded >= $charge->amount;
+
+        $this->provisioning->applyRefund($paymentIntentId, $isFullyRefunded);
     }
 }

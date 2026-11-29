@@ -8,6 +8,7 @@ use App\Models\WordPressSubscription;
 use App\Services\StripeService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Stripe\Customer;
+use Stripe\PaymentIntent;
 use Stripe\Subscription;
 use Tests\TestCase;
 
@@ -206,5 +207,139 @@ class StripeWebhookTest extends TestCase
             'external_subscription_id' => 'sub_early',
             'user_id' => $user->id,
         ]);
+    }
+
+    private function fakePaymentIntent(array $overrides = []): PaymentIntent
+    {
+        return PaymentIntent::constructFrom(array_merge([
+            'id' => 'pi_webhook_test',
+            'object' => 'payment_intent',
+            'status' => 'succeeded',
+            'amount' => 2500,
+            'currency' => 'usd',
+            'customer' => 'cus_webhook_test',
+        ], $overrides));
+    }
+
+    /**
+     * A bare PaymentIntent carries no plan key (see StripePaymentVerifier's
+     * class doc) - the webhook can confirm a payment happened, but it can
+     * never grant access on its own. This proves it doesn't try to.
+     */
+    /** @test */
+    public function a_payment_intent_succeeded_webhook_is_reconciliation_only_and_grants_no_access()
+    {
+        $this->partialMock(StripeService::class, function ($mock) {
+            $mock->shouldReceive('retrievePaymentIntent')->andReturn($this->fakePaymentIntent());
+        });
+
+        $payload = $this->eventPayload('payment_intent.succeeded', ['id' => 'pi_webhook_test'], time());
+        $this->postWebhook($payload, $this->sign($payload, time()))->assertStatus(200);
+
+        $this->assertDatabaseMissing('wordpress_subscriptions', ['external_payment_reference' => 'pi_webhook_test']);
+        $this->assertEquals(0, User::where('external_customer_id', 'cus_webhook_test')->count());
+    }
+
+    /**
+     * Unlike a fresh payment, a refund always targets a payment the
+     * registration API already provisioned, so the webhook CAN safely act
+     * on it alone.
+     */
+    /** @test */
+    public function a_refund_webhook_revokes_only_the_refunded_payments_access()
+    {
+        $user = User::create([
+            'name' => 'Refund Test',
+            'email' => 'refund-test@example.com',
+            'password' => bcrypt('secret123'),
+            'role' => 'head_coach',
+            'status' => 'approved',
+            'external_customer_id' => 'cus_refund_test',
+        ]);
+
+        $row = WordPressSubscription::create([
+            'user_id' => $user->id,
+            'external_customer_id' => 'cus_refund_test',
+            'external_payment_reference' => 'pi_to_refund',
+            'plan' => 'Monthly',
+            'plan_key' => 'monthly',
+            'payment_type' => 'payment_intent',
+            'status' => 'active',
+            'payment_status' => 'paid',
+            'starts_at' => now(),
+            'expires_at' => now()->addDays(30),
+            'last_paid_through_at' => now()->addDays(30),
+        ]);
+
+        $payload = $this->eventPayload('charge.refunded', [
+            'id' => 'ch_test',
+            'object' => 'charge',
+            'payment_intent' => 'pi_to_refund',
+            'amount' => 2500,
+            'amount_refunded' => 2500,
+            'refunded' => true,
+        ], time());
+
+        $this->postWebhook($payload, $this->sign($payload, time()))->assertStatus(200);
+
+        $row->refresh();
+        $this->assertEquals('refunded', $row->status);
+        $this->assertEquals('refunded', $row->payment_status);
+        $this->assertNull($row->last_paid_through_at);
+        $this->assertTrue($row->expires_at->lessThanOrEqualTo(now()));
+
+        // Untouched: the user's own account data.
+        $this->assertEquals('approved', $user->fresh()->status);
+        $this->assertEquals('head_coach', $user->fresh()->role);
+    }
+
+    /**
+     * A partial refund (goodwill credit, pricing adjustment) is not by
+     * itself a cancellation - access must be left alone, not proportionally
+     * reduced or revoked, until a business policy says otherwise.
+     */
+    /** @test */
+    public function a_partial_refund_leaves_access_unchanged()
+    {
+        $user = User::create([
+            'name' => 'Partial Refund Test',
+            'email' => 'partial-refund-test@example.com',
+            'password' => bcrypt('secret123'),
+            'role' => 'head_coach',
+            'status' => 'approved',
+            'external_customer_id' => 'cus_partial_refund_test',
+        ]);
+
+        $expiresAt = now()->addDays(30);
+        $row = WordPressSubscription::create([
+            'user_id' => $user->id,
+            'external_customer_id' => 'cus_partial_refund_test',
+            'external_payment_reference' => 'pi_partial_refund',
+            'plan' => 'Monthly',
+            'plan_key' => 'monthly',
+            'payment_type' => 'payment_intent',
+            'status' => 'active',
+            'payment_status' => 'paid',
+            'starts_at' => now(),
+            'expires_at' => $expiresAt,
+            'last_paid_through_at' => $expiresAt,
+        ]);
+
+        $payload = $this->eventPayload('charge.refunded', [
+            'id' => 'ch_partial',
+            'object' => 'charge',
+            'payment_intent' => 'pi_partial_refund',
+            'amount' => 2500,
+            'amount_refunded' => 1000,
+            'refunded' => false,
+        ], time());
+
+        $this->postWebhook($payload, $this->sign($payload, time()))->assertStatus(200);
+
+        $row->refresh();
+        $this->assertEquals('active', $row->status);
+        $this->assertEquals('paid', $row->payment_status);
+        $this->assertEquals($expiresAt->toDateTimeString(), $row->last_paid_through_at->toDateTimeString());
+        $this->assertEquals($expiresAt->toDateTimeString(), $row->expires_at->toDateTimeString());
     }
 }

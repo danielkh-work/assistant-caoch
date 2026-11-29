@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Stripe\Event;
 use Stripe\Exception\SignatureVerificationException;
+use Stripe\PaymentIntent;
 use Stripe\StripeClient;
 use Stripe\Subscription;
 use Stripe\Customer;
@@ -33,6 +34,20 @@ class StripeService
     public function retrieveCustomer(string $customerId): Customer
     {
         return $this->client->customers->retrieve($customerId);
+    }
+
+    /**
+     * WooCommerce Stripe Gateway (no WooCommerce Subscriptions) creates one
+     * of these per order - never a Subscription. latest_charge is expanded
+     * for the receipt_email/billing_details fallback identity check when
+     * .customer isn't set (e.g. a guest checkout with no saved Stripe
+     * Customer) - see StripePaymentVerifier.
+     */
+    public function retrievePaymentIntent(string $paymentIntentId): PaymentIntent
+    {
+        return $this->client->paymentIntents->retrieve($paymentIntentId, [
+            'expand' => ['latest_charge'],
+        ]);
     }
 
     /**

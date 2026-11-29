@@ -15,7 +15,7 @@ side, not something already verified against it.
 |---|---|
 | Registration endpoint | `POST https://<dashboard-domain>/api/integrations/wordpress/subscription` |
 | Auth header | `X-Integration-Secret: <WORDPRESS_SYNC_SECRET>` (server-to-server only) |
-| Stripe identifiers needed | `external_customer_id` (`cus_...`), `external_subscription_id` (`sub_...`) |
+| Stripe identifiers needed | **Your actual setup (WooCommerce Stripe Gateway, no Subscriptions plugin): `external_customer_id` + `external_payment_reference` (`pi_...`) + `plan` — see section 1b.** Native Stripe Subscriptions (if ever used instead): `external_customer_id` + `external_subscription_id` (`sub_...`) — section 1. |
 | Dashboard login/redirect URL | `https://<dashboard-domain>/login` (no SSO - redirect here after calling the API, regardless of response) |
 | Renewal (existing user) | Call the same endpoint again with the same ids - idempotent, preserves the account and all its data |
 | Duplicate/retry safe? | Yes - safe to retry on any 5xx/network failure; **do not** retry-with-modification on a 409 |
@@ -134,6 +134,122 @@ Every new account is created as **Head Coach**. The request body has no
 by WordPress. If a Stripe customer is later found linked to a dashboard
 account whose role is *not* Head Coach, that's a 409 conflict, not a change.
 
+## 1b. Registration API — PaymentIntent mode (your actual setup)
+
+**This is the mode you need.** Section 1 above assumes Stripe *Subscriptions*
+(a `sub_...` id, recurring billing, Stripe-tracked period dates). Your site
+uses **WooCommerce Stripe Gateway with simple/virtual products and no
+WooCommerce Subscriptions plugin** — Stripe never creates a Subscription for
+these orders, only a one-time **PaymentIntent** (`pi_...`) per purchase. The
+same endpoint, same URL, same auth header - just a different request shape,
+auto-detected by which id you send.
+
+### What's different from section 1
+
+| | Subscription mode | PaymentIntent mode (yours) |
+|---|---|---|
+| Send | `external_subscription_id` | `external_payment_reference` (the PaymentIntent id, `pi_...`) + `plan` |
+| Stripe tells us the access period | Yes (`current_period_end`) | **No** — Stripe has no concept of "this purchase grants 30 days." Only WooCommerce knows that (which product was bought). |
+| How the dashboard decides the duration | From Stripe | From your `plan` value, looked up in **our own** configured mapping — never a number or date you send us directly |
+
+### Request body (JSON)
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `email` | string | yes | Cross-checked against Stripe — see Verification below. |
+| `name` | string | yes | Used only when creating a brand-new account. |
+| `external_customer_id` | string | yes | The Stripe Customer id, if your checkout creates one. If your flow truly never creates a Stripe Customer (guest checkout), still send whatever value you use internally to identify this buyer — see the identity fallback below. |
+| `external_subscription_id` | — | **omit entirely** | Leave this field out (or send it as `null`) to select PaymentIntent mode. |
+| `external_payment_reference` | string | **yes** | The Stripe **PaymentIntent id** (`pi_...`), not the Charge id. If WooCommerce Stripe Gateway only exposes a Charge id (`ch_...`) on the order, retrieve that Charge from Stripe first and send its `.payment_intent` field instead. |
+| `plan` | string | **yes** | Currently configured: `monthly`, `annual`. Anything else is rejected (422) — see Plan configuration below. |
+| `initial_password` | string | no | Same rules as section 1. |
+
+### Example request
+
+```http
+POST /api/integrations/wordpress/subscription HTTP/1.1
+Host: dashboard.example.com
+Content-Type: application/json
+X-Integration-Secret: a-long-random-shared-secret
+
+{
+  "email": "coach@example.com",
+  "name": "Jane Coach",
+  "external_customer_id": "cus_Qabc123",
+  "external_payment_reference": "pi_3Qxyz789",
+  "plan": "monthly",
+  "initial_password": "the-password-the-user-chose-on-wordpress"
+}
+```
+
+A **renewal** (the customer buys the same product again next month/year) is
+the exact same call shape, with a **new** `external_payment_reference` (every
+purchase gets its own PaymentIntent) and the same `external_customer_id`/
+`email`. It extends the existing account's access — it does not create a
+second account, and never touches the password or role of an account that
+already exists.
+
+### Plan configuration
+
+The dashboard — not WordPress — decides both how many days a plan grants
+**and what it must cost**, from its own config, keyed by the `plan` string
+you send. **Sending `plan: "monthly"` does not by itself grant 30 days of
+anything** — the actual Stripe-verified payment amount and currency must
+also match what that plan is configured to cost. A real $5 payment claiming
+`plan: "annual"` is rejected, not silently given a year of access.
+
+| `plan` value | Currently configured | Status |
+|---|---|---|
+| `monthly` | 30 days | **Price not yet set — currently rejects every payment.** Tell us the real monthly price (amount + currency) before this can go live. |
+| `annual` | 365 days | **Price not yet set — currently rejects every payment.** Same as above. |
+| anything else (e.g. a "Popular" tier) | — | **422 — rejected.** Tell us the real duration *and* price before sending this value; we will not guess either one. |
+
+A plan listed with a duration but no confirmed price is treated exactly like
+an unlisted one — rejected (422), not allowed through unchecked. This is
+deliberate: **we do not yet have your real product prices**, so right now
+every PaymentIntent-mode request will 422 until you give us exact
+amount+currency for `monthly` and `annual`. Send us those and we'll configure
+them immediately — this is not something you need to change anything about
+on your side to fix.
+
+### What this endpoint verifies for PaymentIntent mode
+
+1. Retrieves the PaymentIntent directly from Stripe by `external_payment_reference`.
+2. Confirms its `status` is `succeeded` before granting any access (an
+   incomplete/failed payment still creates the account, pending — see
+   section 1's eligibility behavior — it just doesn't approve it).
+3. **Confirms the verified amount and currency exactly match the claimed
+   plan's configured price.** This is what stops a cheaper payment from
+   activating a pricier or longer-duration plan just by naming it in the
+   request — the `plan` string only selects *which* configured price to
+   check against, it never grants anything on its own.
+4. If the PaymentIntent has a Stripe Customer attached, confirms it matches
+   `external_customer_id`, then retrieves that Customer and confirms its
+   email matches yours.
+5. **If no Stripe Customer is attached at all** (true guest checkout), falls
+   back to the PaymentIntent's own `receipt_email` (or the charge's billing
+   details email) for the identity check instead. If neither a Customer nor
+   any email signal is available, the request is rejected (422) — we will
+   not provision an account we can't independently verify in some way.
+
+### Duplicate payments / idempotency
+
+Safe to call more than once for the same `external_payment_reference` —
+replays are detected and ignored; the renewal is only ever applied once,
+even if your server retries the call or Stripe redelivers the matching
+webhook. A **different** `external_payment_reference` (a genuine new
+purchase) always extends access further, never resets it.
+
+### Refunds
+
+If a payment is **fully** refunded in Stripe, the access that *specific*
+payment granted is revoked automatically via our Stripe webhook — no action
+needed from WordPress. A **partial** refund does not automatically change
+access (we don't assume a partial credit means "cancel this" — that's a
+business decision nobody has confirmed yet); it's logged for manual review
+instead. Other payments on the same account (e.g. a prior month
+already paid for) are not affected.
+
 ## 2. Stripe Webhook
 
 ```
@@ -167,6 +283,16 @@ from WordPress.
      add it in the Stripe Dashboard if WordPress ever initiates subscriptions
      via a Checkout Session, so that path gets the same early webhook-side
      sync the others do.
+   - **For your actual setup (PaymentIntent mode, section 1b), add these
+     three as well** - the six above are all Subscription/Invoice events,
+     which never fire for a plain WooCommerce Stripe Gateway purchase:
+     - `payment_intent.succeeded` - reconciliation only (see section 1b -
+       a bare PaymentIntent carries no plan key, so this can confirm a
+       payment happened but can never grant access on its own; the
+       registration API call is still what actually provisions the account).
+     - `payment_intent.payment_failed` - logged, no account action.
+     - `charge.refunded` - **this one does act**: revokes the specific
+       payment's granted access automatically (see Refunds, section 1b).
 4. Copy the endpoint's **Signing secret** (`whsec_...`) into this app's
    `STRIPE_WEBHOOK_SECRET` environment variable.
 

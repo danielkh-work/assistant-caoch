@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Exceptions\ProvisioningConflictException;
+use App\Models\ProcessedStripePayment;
 use App\Models\User;
 use App\Models\WordPressSubscription;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -156,6 +158,182 @@ class WordPressUserProvisioningService
         }
 
         return $existing?->last_paid_through_at;
+    }
+
+    /**
+     * WooCommerce Stripe Gateway (no WooCommerce Subscriptions) path: a
+     * one-time PaymentIntent, not a Stripe Subscription - see
+     * StripePaymentVerifier's class doc for why this can't reuse the
+     * Subscription-mode snapshot shape.
+     *
+     * Append-only by design: each verified payment inserts its OWN
+     * wordpress_subscriptions row (keyed by its own external_payment_reference,
+     * unique) rather than updating one ongoing row. "Renewal" falls out of
+     * this for free - SubscriptionEligibilityService already takes the max
+     * last_paid_through_at across every row a billing owner has, so a later
+     * payment's row simply out-ranks an earlier one. Nothing about the
+     * eligibility/grace-period/override layer needed to change.
+     *
+     * @param array{
+     *   email: string,
+     *   name: string,
+     *   external_customer_id: string,
+     *   external_payment_reference: string,
+     *   plan: string,
+     *   initial_password?: string|null,
+     * } $identity
+     * @param array{succeeded: bool, amount: int, currency: string, customer_id: ?string, payer_email: ?string} $verifiedPayment
+     *
+     * @throws ProvisioningConflictException
+     */
+    public function provisionFromPayment(array $identity, array $verifiedPayment, int $durationDays): User
+    {
+        return DB::transaction(function () use ($identity, $verifiedPayment, $durationDays) {
+            $reference = $identity['external_payment_reference'];
+
+            // Claimed exactly once, regardless of how many times this exact
+            // payment reference is submitted (WordPress retry, duplicate
+            // webhook, or both) - a second call for the same payment is a
+            // no-op from here on, not a second grant of access.
+            $claimed = ProcessedStripePayment::query()->toBase()->insertOrIgnore([
+                'external_payment_reference' => $reference,
+                'user_id' => null,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $user = User::where('external_customer_id', $identity['external_customer_id'])->first();
+
+            if (! $claimed) {
+                // Already processed. Still resolve/return the user (e.g. the
+                // caller may be a retried HTTP request that never saw the
+                // first response), but grant nothing a second time.
+                return ($user ?? User::where('email', $identity['email'])->firstOrFail())->fresh();
+            }
+
+            $eligible = $verifiedPayment['succeeded'];
+
+            if ($user) {
+                $this->assertNoRoleConflict($user, $identity);
+                $this->approveIfEligibleAndPending($user, $eligible);
+            } else {
+                $user = $this->createOrRejectConflict($identity, $eligible);
+            }
+
+            ProcessedStripePayment::where('external_payment_reference', $reference)->update(['user_id' => $user->id]);
+
+            $expiresAt = $eligible ? $this->extendFromCurrentAccess($user, $durationDays) : null;
+
+            WordPressSubscription::create([
+                'user_id' => $user->id,
+                'external_customer_id' => $identity['external_customer_id'],
+                'external_payment_reference' => $reference,
+                'plan' => ucfirst($identity['plan']),
+                'plan_key' => $identity['plan'],
+                'payment_type' => 'payment_intent',
+                'status' => $eligible ? 'active' : 'failed',
+                'payment_status' => $eligible ? 'paid' : 'failed',
+                'starts_at' => $eligible ? now() : null,
+                'expires_at' => $expiresAt,
+                'last_paid_through_at' => $expiresAt,
+                'payment_amount' => $verifiedPayment['amount'],
+                'payment_currency' => $verifiedPayment['currency'],
+            ]);
+
+            return $user->fresh();
+        });
+    }
+
+    /**
+     * An early renewal (paying again before the current period actually
+     * ends) must stack on top of the time already paid for, not discard it -
+     * otherwise a renewal made a few days before expiry would net the user
+     * *fewer* days than if they'd waited. Anchored on the max
+     * last_paid_through_at across every row this user already has (covers
+     * both a prior PaymentIntent-mode payment and a native Stripe
+     * Subscription row, if this account was ever on one) - now() only when
+     * that's already in the past (a lapsed renewal starts fresh from today).
+     */
+    private function extendFromCurrentAccess(User $user, int $durationDays): \Carbon\Carbon
+    {
+        $currentExpiry = WordPressSubscription::where('user_id', $user->id)->max('last_paid_through_at');
+        $base = $currentExpiry ? \Carbon\Carbon::parse($currentExpiry) : now();
+
+        return $base->isFuture() ? $base->copy()->addDays($durationDays) : now()->addDays($durationDays);
+    }
+
+    /**
+     * Stripe's own payment_intent.succeeded/payment_intent.payment_failed
+     * webhooks are deliberately NOT a provisioning path, unlike the
+     * Subscription-mode webhook: a bare PaymentIntent carries no plan key,
+     * so there is no way to know how many days to grant from the Stripe side
+     * alone. This only records the independently-confirmed payment amount
+     * for reconciliation/audit visibility - the WordPress registration API
+     * call (which does carry the plan key) remains the only path that
+     * actually grants access for a PaymentIntent-mode purchase.
+     */
+    public function recordPaymentForReconciliation(string $externalPaymentReference, array $verifiedPayment): void
+    {
+        if (WordPressSubscription::where('external_payment_reference', $externalPaymentReference)->exists()) {
+            return; // the registration API call already recorded this one
+        }
+
+        Log::info('Stripe webhook: payment_intent confirmed ahead of any WordPress registration call.', [
+            'external_payment_reference' => $externalPaymentReference,
+            'amount' => $verifiedPayment['amount'],
+            'currency' => $verifiedPayment['currency'],
+            'customer_id' => $verifiedPayment['customer_id'],
+        ]);
+    }
+
+    /**
+     * A refund always arrives after the payment it refunds was already
+     * provisioned (a charge can't be refunded before it succeeded), so -
+     * unlike a fresh payment - this can safely act alone: it only revokes
+     * the access that this one specific payment granted, never touching any
+     * other payment's row, the user's password, role, or approval status.
+     *
+     * Full vs. partial is a real distinction, not a detail: a full refund is
+     * an unambiguous "this purchase is being undone" signal, safe to act on
+     * automatically. A partial refund (e.g. a goodwill credit, a pricing
+     * adjustment) does NOT by itself mean access should be revoked - whether
+     * it should is a business policy no one has confirmed, so this records
+     * it for manual review instead of guessing an automatic proportional
+     * reduction.
+     */
+    public function applyRefund(string $externalPaymentReference, bool $isFullyRefunded): void
+    {
+        $row = WordPressSubscription::where('external_payment_reference', $externalPaymentReference)->first();
+
+        if (! $row) {
+            Log::warning('Stripe webhook: refund for a payment reference with no matching local row.', [
+                'external_payment_reference' => $externalPaymentReference,
+            ]);
+
+            return;
+        }
+
+        if (! $isFullyRefunded) {
+            Log::warning('Stripe webhook: partial refund - access left unchanged, flagged for manual review.', [
+                'external_payment_reference' => $externalPaymentReference,
+                'user_id' => $row->user_id,
+            ]);
+
+            return;
+        }
+
+        $row->status = 'refunded';
+        $row->payment_status = 'refunded';
+        $row->expires_at = now();
+        // Also cleared, not just expires_at: a grace period is meant to
+        // cover a lapsed renewal, not a revoked one - leaving this row's
+        // last_paid_through_at in place would still let it win the
+        // across-all-rows max() in SubscriptionEligibilityService and grant
+        // a grace window off a payment that no longer exists. Any other
+        // legitimate payment's row is untouched and still contributes its
+        // own last_paid_through_at normally.
+        $row->last_paid_through_at = null;
+        $row->save();
     }
 
     /**
