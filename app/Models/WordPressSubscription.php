@@ -31,11 +31,15 @@ class WordPressSubscription extends Model
         'payment_status',
         'starts_at',
         'expires_at',
+        'stripe_event_created_at',
+        'last_paid_through_at',
     ];
 
     protected $casts = [
         'starts_at' => 'datetime',
         'expires_at' => 'datetime',
+        'stripe_event_created_at' => 'datetime',
+        'last_paid_through_at' => 'datetime',
     ];
 
     public function user()
@@ -45,6 +49,8 @@ class WordPressSubscription extends Model
 
     public function isActive(): bool
     {
-        return $this->status === 'active' && $this->payment_status === 'paid';
+        return $this->status === 'active'
+            && $this->payment_status === 'paid'
+            && (! $this->expires_at || $this->expires_at->isFuture());
     }
 }

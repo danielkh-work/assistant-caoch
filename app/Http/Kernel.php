@@ -72,6 +72,9 @@ class Kernel extends HttpKernel
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
         'ensure.active' => \App\Http\Middleware\EnsureUserIsActive::class,
         'verify.wordpress.secret' => \App\Http\Middleware\VerifyWordPressSyncSecret::class,
+        // Built, tested, and NOT attached to any route yet - see
+        // EnsureSubscriptionIsActive's class doc for why.
+        'ensure.subscribed' => \App\Http\Middleware\EnsureSubscriptionIsActive::class,
         'role' => RoleMiddleware::class,
         'permission' => PermissionMiddleware::class,
         'role_or_permission' => RoleOrPermissionMiddleware::class,

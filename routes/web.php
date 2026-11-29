@@ -8,6 +8,7 @@ use App\Http\Controllers\HomeController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\UserPermissionController;
+use App\Http\Controllers\SubscriptionAdminWebController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Http\Request;
@@ -134,6 +135,20 @@ Route::middleware(['auth'])->group(function () {
     Route::controller(UserPermissionController::class)->group(function () {
         Route::get('users/{user}/permissions', 'edit')->name('users.permissions.edit');
         Route::put('users/{user}/permissions', 'update')->name('users.permissions.update');
+    });
+
+    // Stricter than the rest of this panel (role_permission.manage, which
+    // head_coach already holds via the '*' wildcard - see RoleController's
+    // own scoping to Role::userType() for why that's safe there but not
+    // here): subscription_access_override is the one thing a Head Coach
+    // must never be able to grant themselves, so this is gated on the
+    // actual super_admin Spatie role instead.
+    Route::middleware(['role:super_admin'])->controller(SubscriptionAdminWebController::class)->group(function () {
+        Route::get('admin/subscriptions', 'index')->name('admin.subscriptions.index');
+        Route::get('admin/subscriptions/settings', 'settingsForm')->name('admin.subscriptions.settings.edit');
+        Route::put('admin/subscriptions/settings', 'updateSettings')->name('admin.subscriptions.settings.update');
+        Route::get('admin/subscriptions/{id}', 'show')->name('admin.subscriptions.show');
+        Route::post('admin/subscriptions/{id}/override', 'toggleOverride')->name('admin.subscriptions.override');
     });
 
 });

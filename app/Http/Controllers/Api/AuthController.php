@@ -176,6 +176,20 @@ class AuthController extends Controller
                 ]);
           }
 
+            if (\App\Models\SystemSetting::getBool('subscription_enforcement_enabled', false)
+                && ! app(\App\Services\SubscriptionEligibilityService::class)->isEligible($user)) {
+                return response()->json([
+                    'status' => STATUS_CODE_NOTAUTHORISED,
+                    'code' => 'SUBSCRIPTION_INACTIVE',
+                    'message' => 'Your subscription is not active. Please renew your subscription to continue.',
+                    // The frontend needs this to tell apart "this account owns
+                    // the subscription, show a renew link" from "a subordinate
+                    // account, tell them to contact their Head Coach instead" -
+                    // a subordinate is never asked to buy their own subscription.
+                    'role' => $user->role,
+                ], STATUS_CODE_NOTAUTHORISED);
+            }
+
         $token = $user->createToken('auth_token')->plainTextToken;
         $user['permissions'] = $user->effectivePermissionNames();
         $user['pendingUser']=  $pendingUser;
