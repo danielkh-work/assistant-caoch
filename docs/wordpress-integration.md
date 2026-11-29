@@ -161,7 +161,7 @@ auto-detected by which id you send.
 | `external_customer_id` | string | yes | The Stripe Customer id, if your checkout creates one. If your flow truly never creates a Stripe Customer (guest checkout), still send whatever value you use internally to identify this buyer — see the identity fallback below. |
 | `external_subscription_id` | — | **omit entirely** | Leave this field out (or send it as `null`) to select PaymentIntent mode. |
 | `external_payment_reference` | string | **yes** | The Stripe **PaymentIntent id** (`pi_...`), not the Charge id. If WooCommerce Stripe Gateway only exposes a Charge id (`ch_...`) on the order, retrieve that Charge from Stripe first and send its `.payment_intent` field instead. |
-| `plan` | string | **yes** | Currently configured: `monthly`, `annual`. Anything else is rejected (422) — see Plan configuration below. |
+| `plan` | string | **yes** | Currently configured: `monthly_starter`, `monthly_pro`, `monthly_elite`, `annual_starter`, `annual_pro`, `annual_elite`. Anything else is rejected (422) — see Plan configuration below. |
 | `initial_password` | string | no | Same rules as section 1. |
 
 ### Example request
@@ -177,7 +177,7 @@ X-Integration-Secret: a-long-random-shared-secret
   "name": "Jane Coach",
   "external_customer_id": "cus_Qabc123",
   "external_payment_reference": "pi_3Qxyz789",
-  "plan": "monthly",
+  "plan": "monthly_pro",
   "initial_password": "the-password-the-user-chose-on-wordpress"
 }
 ```
@@ -193,24 +193,28 @@ already exists.
 
 The dashboard — not WordPress — decides both how many days a plan grants
 **and what it must cost**, from its own config, keyed by the `plan` string
-you send. **Sending `plan: "monthly"` does not by itself grant 30 days of
+you send. **Sending `plan: "monthly_pro"` does not by itself grant 30 days of
 anything** — the actual Stripe-verified payment amount and currency must
-also match what that plan is configured to cost. A real $5 payment claiming
-`plan: "annual"` is rejected, not silently given a year of access.
+also match what that plan is configured to cost, in both directions (a
+cheaper payment can't activate a pricier/longer plan, and an overpayment
+can't be claimed as a cheaper one either). Six plans are configured, matching
+your real WooCommerce product prices:
 
-| `plan` value | Currently configured | Status |
+| `plan` value | Grants | Price |
 |---|---|---|
-| `monthly` | 30 days | **Price not yet set — currently rejects every payment.** Tell us the real monthly price (amount + currency) before this can go live. |
-| `annual` | 365 days | **Price not yet set — currently rejects every payment.** Same as above. |
+| `monthly_starter` | 30 days | $129.00 CAD |
+| `monthly_pro` | 30 days | $225.00 CAD |
+| `monthly_elite` | 30 days | $499.00 CAD |
+| `annual_starter` | 365 days | $1,548.00 CAD |
+| `annual_pro` | 365 days | $2,700.00 CAD |
+| `annual_elite` | 365 days | $5,988.00 CAD |
 | anything else (e.g. a "Popular" tier) | — | **422 — rejected.** Tell us the real duration *and* price before sending this value; we will not guess either one. |
 
-A plan listed with a duration but no confirmed price is treated exactly like
-an unlisted one — rejected (422), not allowed through unchecked. This is
-deliberate: **we do not yet have your real product prices**, so right now
-every PaymentIntent-mode request will 422 until you give us exact
-amount+currency for `monthly` and `annual`. Send us those and we'll configure
-them immediately — this is not something you need to change anything about
-on your side to fix.
+Currency is **CAD**, confirmed (not assumed) by cross-checking two of these
+exact prices against real historical charges already on this Stripe account.
+If a seventh plan is ever added, tell us its name, duration, and exact price
+— a plan listed with a duration but no confirmed price is treated exactly
+like an unlisted one (422), never allowed through unchecked.
 
 ### What this endpoint verifies for PaymentIntent mode
 

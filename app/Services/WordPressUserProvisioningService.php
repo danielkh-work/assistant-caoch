@@ -202,7 +202,16 @@ class WordPressUserProvisioningService
                 'updated_at' => now(),
             ]);
 
-            $user = User::where('external_customer_id', $identity['external_customer_id'])->first();
+            // lockForUpdate(), not a plain first(): two renewals for the same
+            // customer landing back-to-back (a duplicate WordPress retry
+            // racing a webhook, or two genuinely concurrent requests) must
+            // not both read the same "current expiry" before either writes -
+            // that would silently drop one renewal's extension. This holds
+            // the row lock for the rest of the transaction, so a second
+            // concurrent call blocks here until the first commits its new
+            // wordpress_subscriptions row, and then correctly sees it when
+            // computing its own extension in extendFromCurrentAccess().
+            $user = User::where('external_customer_id', $identity['external_customer_id'])->lockForUpdate()->first();
 
             if (! $claimed) {
                 // Already processed. Still resolve/return the user (e.g. the
@@ -350,7 +359,10 @@ class WordPressUserProvisioningService
      */
     private function createOrRejectConflict(array $identity, bool $eligible): User
     {
-        $emailMatch = User::where('email', $identity['email'])->first();
+        // lockForUpdate() for the same reason as the external_customer_id
+        // lookup above - this method only ever runs inside provision()'s or
+        // provisionFromPayment()'s own transaction.
+        $emailMatch = User::where('email', $identity['email'])->lockForUpdate()->first();
 
         if ($emailMatch) {
             if ($emailMatch->external_customer_id !== null

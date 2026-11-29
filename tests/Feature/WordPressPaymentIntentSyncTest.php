@@ -17,6 +17,11 @@ use Tests\TestCase;
  * one-time PaymentIntent per order - never a Stripe Subscription. This is the
  * PaymentIntent-mode counterpart to WordPressSubscriptionSyncTest, exercising
  * the branch auto-selected when external_subscription_id is absent.
+ *
+ * Plan keys/prices here match the real configured plans
+ * (config/subscription_plans.php) - monthly_starter ($129.00 CAD, 12900
+ * minor units) is the default test plan; annual_starter ($1548.00 CAD) is
+ * used wherever a test needs a second, differently-priced plan.
  */
 class WordPressPaymentIntentSyncTest extends TestCase
 {
@@ -27,13 +32,6 @@ class WordPressPaymentIntentSyncTest extends TestCase
         parent::setUp();
         config(['services.wordpress.sync_secret' => 'test-secret']);
         config(['services.stripe.secret' => 'sk_test_dummy_for_tests']);
-        // Simulates real prices being confirmed and configured - every test
-        // payment below is priced to match "monthly" exactly unless a test
-        // is specifically about a price/plan mismatch.
-        config(['subscription_plans.plans' => [
-            'monthly' => ['duration_days' => 30, 'amount' => 2500, 'currency' => 'usd'],
-            'annual' => ['duration_days' => 365, 'amount' => 25000, 'currency' => 'usd'],
-        ]]);
     }
 
     private function fakePaymentIntent(array $overrides = []): PaymentIntent
@@ -42,8 +40,8 @@ class WordPressPaymentIntentSyncTest extends TestCase
             'id' => 'pi_123',
             'object' => 'payment_intent',
             'status' => 'succeeded',
-            'amount' => 2500,
-            'currency' => 'usd',
+            'amount' => 12900,
+            'currency' => 'cad',
             'customer' => 'cus_123',
             'receipt_email' => null,
             'latest_charge' => null,
@@ -72,7 +70,7 @@ class WordPressPaymentIntentSyncTest extends TestCase
             'name' => 'New Coach',
             'external_customer_id' => 'cus_123',
             'external_payment_reference' => 'pi_123',
-            'plan' => 'monthly',
+            'plan' => 'monthly_starter',
         ], $overrides);
     }
 
@@ -100,17 +98,69 @@ class WordPressPaymentIntentSyncTest extends TestCase
         $this->assertDatabaseHas('wordpress_subscriptions', [
             'user_id' => $user->id,
             'external_payment_reference' => 'pi_123',
-            'plan_key' => 'monthly',
+            'plan_key' => 'monthly_starter',
             'payment_type' => 'payment_intent',
             'status' => 'active',
             'payment_status' => 'paid',
-            'payment_amount' => 2500,
-            'payment_currency' => 'usd',
+            'payment_amount' => 12900,
+            'payment_currency' => 'cad',
         ]);
 
         $row = WordPressSubscription::where('external_payment_reference', 'pi_123')->first();
         $this->assertTrue($row->expires_at->greaterThan(now()->addDays(29)));
         $this->assertTrue($row->expires_at->lessThan(now()->addDays(31)));
+    }
+
+    /** @test */
+    public function each_of_the_six_configured_plans_is_usable_with_its_own_real_price_and_duration()
+    {
+        $plans = [
+            'monthly_starter' => ['amount' => 12900, 'days' => 30],
+            'monthly_pro' => ['amount' => 22500, 'days' => 30],
+            'monthly_elite' => ['amount' => 49900, 'days' => 30],
+            'annual_starter' => ['amount' => 154800, 'days' => 365],
+            'annual_pro' => ['amount' => 270000, 'days' => 365],
+            'annual_elite' => ['amount' => 598800, 'days' => 365],
+        ];
+
+        // A single mock responding dynamically by payment-intent id, not a
+        // fresh $this->mock() per iteration - Mockery does not reliably
+        // layer repeated $this->mock() calls to the same class within one
+        // test method (hit this exact issue in an earlier phase).
+        $this->mock(StripeService::class, function ($mock) use ($plans) {
+            $mock->shouldReceive('retrievePaymentIntent')->andReturnUsing(function (string $id) use ($plans) {
+                $plan = str_replace('pi_', '', $id);
+
+                return $this->fakePaymentIntent([
+                    'id' => $id,
+                    'amount' => $plans[$plan]['amount'],
+                    'customer' => "cus_{$plan}",
+                ]);
+            });
+            $mock->shouldReceive('retrieveCustomer')->andReturnUsing(function (string $customerId) {
+                $plan = str_replace('cus_', '', $customerId);
+
+                return $this->fakeCustomer($customerId, "{$plan}@example.com");
+            });
+        });
+
+        foreach ($plans as $plan => $expected) {
+            $email = "{$plan}@example.com";
+
+            $this->sync($this->payload([
+                'email' => $email,
+                'external_customer_id' => "cus_{$plan}",
+                'external_payment_reference' => "pi_{$plan}",
+                'plan' => $plan,
+            ]))->assertStatus(200, "plan {$plan} should have been accepted");
+
+            $row = WordPressSubscription::where('external_payment_reference', "pi_{$plan}")->first();
+            $this->assertNotNull($row, "plan {$plan} should have created a row");
+            $this->assertTrue(
+                $row->expires_at->greaterThan(now()->addDays($expected['days'] - 1)),
+                "plan {$plan} should grant {$expected['days']} days"
+            );
+        }
     }
 
     /** @test */
@@ -270,19 +320,33 @@ class WordPressPaymentIntentSyncTest extends TestCase
     /** @test */
     public function a_cheaper_payment_cannot_activate_a_more_expensive_or_longer_plan()
     {
-        // Really paid the $25 monthly price, but claims the $250 annual plan.
-        $this->mockStripe($this->fakePaymentIntent(['amount' => 2500, 'currency' => 'usd']), $this->fakeCustomer());
+        // Really paid the $129.00 monthly_starter price, but claims the
+        // $1548.00 annual_starter plan.
+        $this->mockStripe($this->fakePaymentIntent(['amount' => 12900, 'currency' => 'cad']), $this->fakeCustomer());
 
-        $response = $this->sync($this->payload(['plan' => 'annual']));
+        $response = $this->sync($this->payload(['plan' => 'annual_starter']));
 
-        $response->assertStatus(422)->assertJsonFragment(['message' => 'The verified payment amount/currency does not match the "annual" plan\'s expected price.']);
+        $response->assertStatus(422)->assertJsonFragment(['message' => 'The verified payment amount/currency does not match the "annual_starter" plan\'s expected price.']);
+        $this->assertDatabaseMissing('users', ['email' => 'coach@example.com']);
+    }
+
+    /** @test */
+    public function paying_the_elite_price_cannot_activate_the_starter_plan_at_a_lower_tier_claim_either()
+    {
+        // The reverse direction: really paid more (elite), but claims the
+        // cheaper starter plan - also a mismatch, not "at least enough".
+        $this->mockStripe($this->fakePaymentIntent(['amount' => 49900, 'currency' => 'cad']), $this->fakeCustomer());
+
+        $response = $this->sync($this->payload(['plan' => 'monthly_starter']));
+
+        $response->assertStatus(422);
         $this->assertDatabaseMissing('users', ['email' => 'coach@example.com']);
     }
 
     /** @test */
     public function an_amount_even_one_cent_short_of_the_plans_price_is_rejected()
     {
-        $this->mockStripe($this->fakePaymentIntent(['amount' => 2499]), $this->fakeCustomer());
+        $this->mockStripe($this->fakePaymentIntent(['amount' => 12899]), $this->fakeCustomer());
 
         $response = $this->sync($this->payload());
 
@@ -293,7 +357,7 @@ class WordPressPaymentIntentSyncTest extends TestCase
     /** @test */
     public function a_currency_mismatch_is_rejected_even_with_the_right_amount()
     {
-        $this->mockStripe($this->fakePaymentIntent(['amount' => 2500, 'currency' => 'eur']), $this->fakeCustomer());
+        $this->mockStripe($this->fakePaymentIntent(['amount' => 12900, 'currency' => 'usd']), $this->fakeCustomer());
 
         $response = $this->sync($this->payload());
 
@@ -304,7 +368,7 @@ class WordPressPaymentIntentSyncTest extends TestCase
     /** @test */
     public function a_plan_with_duration_but_no_configured_price_is_rejected_not_allowed_through_unchecked()
     {
-        config(['subscription_plans.plans.monthly' => ['duration_days' => 30, 'amount' => null, 'currency' => null]]);
+        config(['subscription_plans.plans.monthly_starter' => ['duration_days' => 30, 'amount' => null, 'currency' => null]]);
         $this->mockStripe($this->fakePaymentIntent(), $this->fakeCustomer());
 
         $response = $this->sync($this->payload());
@@ -369,5 +433,81 @@ class WordPressPaymentIntentSyncTest extends TestCase
 
         $this->assertTrue($secondRow->expires_at->greaterThan(now()->addDays(29)));
         $this->assertTrue($secondRow->expires_at->lessThan(now()->addDays(31)));
+    }
+
+    /**
+     * Simulates two renewal payments landing back-to-back for the same user
+     * (e.g. a duplicate WordPress retry racing a webhook, or two rapid
+     * purchases) - both must still stack correctly rather than one
+     * overwriting/ignoring the other's extension. True multi-process
+     * concurrency isn't exercisable in this single-process test run; the
+     * actual protection is the pessimistic row lock in
+     * WordPressUserProvisioningService::provisionFromPayment() (User::
+     * lockForUpdate()), which serializes concurrent requests for the same
+     * customer at the database level - this proves the serialized outcome
+     * is correct, which is what that lock is there to guarantee under real
+     * concurrency too.
+     */
+    /** @test */
+    public function two_renewals_processed_back_to_back_both_stack_correctly()
+    {
+        $this->mockStripe($this->fakePaymentIntent(), $this->fakeCustomer());
+        $this->sync($this->payload())->assertStatus(200);
+        $firstRow = WordPressSubscription::where('external_payment_reference', 'pi_123')->first();
+
+        $this->mockStripe($this->fakePaymentIntent(['id' => 'pi_concurrent_1']), $this->fakeCustomer());
+        $this->sync($this->payload(['external_payment_reference' => 'pi_concurrent_1']))->assertStatus(200);
+
+        $this->mockStripe($this->fakePaymentIntent(['id' => 'pi_concurrent_2']), $this->fakeCustomer());
+        $this->sync($this->payload(['external_payment_reference' => 'pi_concurrent_2']))->assertStatus(200);
+
+        $user = User::where('email', 'coach@example.com')->first();
+        $this->assertEquals(3, WordPressSubscription::where('user_id', $user->id)->count());
+
+        $row1 = WordPressSubscription::where('external_payment_reference', 'pi_concurrent_1')->first();
+        $row2 = WordPressSubscription::where('external_payment_reference', 'pi_concurrent_2')->first();
+
+        // Each renewal stacked on top of the one before it - 90 days total
+        // from three 30-day grants, not 30 (all racing from the same base)
+        // and not 60 (one silently lost).
+        $this->assertTrue($row1->expires_at->greaterThan($firstRow->expires_at));
+        $this->assertTrue($row2->expires_at->greaterThan($row1->expires_at));
+        $this->assertTrue($row2->expires_at->greaterThan(now()->addDays(89)));
+        $this->assertTrue($row2->expires_at->lessThan(now()->addDays(91)));
+    }
+
+    /**
+     * Refunding one payment in a stack of several must only remove that
+     * payment's own contribution - a customer who has since renewed again
+     * (a separate, un-refunded payment) must keep the access that later
+     * payment grants.
+     */
+    /** @test */
+    public function refunding_one_payment_in_a_stack_of_renewals_leaves_later_renewals_access_intact()
+    {
+        $this->mockStripe($this->fakePaymentIntent(), $this->fakeCustomer());
+        $this->sync($this->payload())->assertStatus(200);
+
+        $this->mockStripe($this->fakePaymentIntent(['id' => 'pi_456']), $this->fakeCustomer());
+        $this->sync($this->payload(['external_payment_reference' => 'pi_456']))->assertStatus(200);
+
+        $this->mockStripe($this->fakePaymentIntent(['id' => 'pi_789']), $this->fakeCustomer());
+        $this->sync($this->payload(['external_payment_reference' => 'pi_789']))->assertStatus(200);
+
+        $user = User::where('email', 'coach@example.com')->first();
+        $thirdRow = WordPressSubscription::where('external_payment_reference', 'pi_789')->first();
+
+        // Refund the MIDDLE payment, not the latest one.
+        app(\App\Services\WordPressUserProvisioningService::class)->applyRefund('pi_456', true);
+
+        $middleRow = WordPressSubscription::where('external_payment_reference', 'pi_456')->first();
+        $this->assertEquals('refunded', $middleRow->status);
+        $this->assertNull($middleRow->last_paid_through_at);
+
+        // The third (un-refunded, latest) payment's grant is untouched, and
+        // the user's overall eligibility still reflects it.
+        $this->assertEquals('active', $thirdRow->fresh()->status);
+        $this->assertNotNull($thirdRow->fresh()->last_paid_through_at);
+        $this->assertTrue(app(\App\Services\SubscriptionEligibilityService::class)->isEligible($user->fresh()));
     }
 }

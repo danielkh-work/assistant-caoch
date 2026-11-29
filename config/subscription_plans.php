@@ -20,24 +20,25 @@ return [
     | A plan key not listed here, or listed with amount/currency left null,
     | is rejected (422), not guessed or allowed through unchecked. This is
     | what stops a cheap payment from activating an expensive/long plan just
-    | by claiming its name - see WordPressUserProvisioningService::
-    | assertPaymentMatchesPlan(). The real amounts for "monthly"/"annual"
-    | are NOT yet known (no WordPress/WooCommerce access) - fill them in
-    | before this can safely go live; until then both remain effectively
-    | unusable by design, the same as "popular" below.
+    | by claiming its name - see WordPressSubscriptionSyncController::syncPayment().
+    |
+    | Currency: CAD, verified (not assumed) by cross-checking real historical
+    | Stripe charges on this account against the prices given - a $225.00 CAD
+    | charge and a $5988.00 CAD charge exactly match monthly_pro and
+    | annual_elite below. Amounts are Stripe minor units (cents - CAD uses the
+    | standard 2-decimal/x100 convention, confirmed by those same charges).
+    |
+    | "Popular" is deliberately absent - confirm its real duration and price
+    | before adding it.
     |
     */
     'plans' => [
-        'monthly' => [
-            'duration_days' => (int) env('PLAN_DURATION_MONTHLY_DAYS', 30),
-            'amount' => env('PLAN_AMOUNT_MONTHLY_CENTS') !== null ? (int) env('PLAN_AMOUNT_MONTHLY_CENTS') : null,
-            'currency' => env('PLAN_CURRENCY_MONTHLY'),
-        ],
-        'annual' => [
-            'duration_days' => (int) env('PLAN_DURATION_ANNUAL_DAYS', 365),
-            'amount' => env('PLAN_AMOUNT_ANNUAL_CENTS') !== null ? (int) env('PLAN_AMOUNT_ANNUAL_CENTS') : null,
-            'currency' => env('PLAN_CURRENCY_ANNUAL'),
-        ],
+        'monthly_starter' => ['duration_days' => 30, 'amount' => 12900, 'currency' => 'cad'],
+        'monthly_pro' => ['duration_days' => 30, 'amount' => 22500, 'currency' => 'cad'],
+        'monthly_elite' => ['duration_days' => 30, 'amount' => 49900, 'currency' => 'cad'],
+        'annual_starter' => ['duration_days' => 365, 'amount' => 154800, 'currency' => 'cad'],
+        'annual_pro' => ['duration_days' => 365, 'amount' => 270000, 'currency' => 'cad'],
+        'annual_elite' => ['duration_days' => 365, 'amount' => 598800, 'currency' => 'cad'],
         // 'popular' => ['duration_days' => null, 'amount' => null, 'currency' => null],
         // intentionally absent - confirm the real duration AND price before adding
     ],
