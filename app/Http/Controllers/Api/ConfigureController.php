@@ -19,10 +19,12 @@ use App\Models\PracticeTeamPlayer;
 use App\Models\TeamPlayer;
 use App\Models\WebsocketPracticeScoreboard;
 use App\Models\WebsocketScoreboard;
+use App\Services\GlobalPlayVisibility;
 use App\Support\ActiveGameModeGuard;
 use App\Support\BroadcastLeagueDeviceResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class ConfigureController extends Controller
 {
@@ -412,21 +414,28 @@ class ConfigureController extends Controller
     private function matchingPlayIdsForSelectAll(Request $request): array
     {
         $leagueId = (int) $request->league_id;
+        $leaguePlayerCount = GlobalPlayVisibility::leaguePlayerCount($leagueId ?: null);
 
         $query = \App\Models\Play::query()
             ->leftJoin('league_play_overrides', function ($join) use ($leagueId) {
                 $join->on('league_play_overrides.global_play_id', '=', 'plays.id')
                     ->where('league_play_overrides.league_id', '=', $leagueId);
             })
-            ->where(function ($sub) use ($leagueId) {
+            ->where(function ($sub) use ($leagueId, $leaguePlayerCount) {
                 // A global play this league has not hidden or customised, and
                 // that is currently marked as a starter play (live, same rule
                 // as PlayController@index) - or a play that belongs to the
                 // league itself.
-                $sub->where(function ($q) {
+                $sub->where(function ($q) use ($leaguePlayerCount) {
                     $q->where('plays.is_global', true)
                         ->whereNull('league_play_overrides.id')
                         ->where('plays.is_starter_play', true);
+
+                    // Same player-count rule as PlayController@index, for the
+                    // same reason Select All exists at all: it stands in for
+                    // exactly what the coach saw, and a play the list filtered
+                    // out was never on the screen to be ticked.
+                    GlobalPlayVisibility::applyPlayerCountFilter($q, $leaguePlayerCount);
                 })
                 ->orWhere('plays.league_id', $leagueId);
             })
@@ -445,10 +454,32 @@ class ConfigureController extends Controller
 
     public function configurePlay(Request $request)
     {
+        $selectAll = filter_var($request->input('select_all', false), FILTER_VALIDATE_BOOLEAN);
+
+        // Checked before the transaction opens, deliberately. Select All is
+        // already filtered at the query; this branch takes ids straight off
+        // the request, so a hand-rolled POST could name a Global Play this
+        // league can't field and was never shown. Throwing out here keeps it
+        // clear of the catch-all below, which would flatten a validation
+        // error into a generic message, and leaves no transaction for the
+        // exception handler to roll back.
+        if (! $selectAll) {
+            $mismatched = $this->mismatchedGlobalPlayNames(
+                $this->normalizePlayIds($request->input('play_id', [])),
+                (int) $request->league_id
+            );
+
+            if ($mismatched->isNotEmpty()) {
+                $leaguePlayerCount = GlobalPlayVisibility::leaguePlayerCount((int) $request->league_id ?: null);
+
+                throw ValidationException::withMessages([
+                    'play_id' => ["This league plays {$leaguePlayerCount}-a-side - " . $mismatched->implode(', ') . " isn't built for that."],
+                ]);
+            }
+        }
+
         DB::beginTransaction();
         try {
-            $selectAll = filter_var($request->input('select_all', false), FILTER_VALIDATE_BOOLEAN);
-
             if ($selectAll) {
                 $playIds = $this->matchingPlayIdsForSelectAll($request);
 
@@ -461,11 +492,7 @@ class ConfigureController extends Controller
                     $playIds = array_values(array_diff($playIds, $excludeIds));
                 }
             } else {
-                $playIds = $request->input('play_id', []);
-                if (!is_array($playIds)) {
-                    $playIds = $playIds !== null && $playIds !== '' ? [$playIds] : [];
-                }
-                $playIds = array_values(array_unique(array_filter(array_map('intval', $playIds), fn ($id) => $id > 0)));
+                $playIds = $this->normalizePlayIds($request->input('play_id', []));
             }
 
             ConfigurePlay::where([
@@ -489,6 +516,49 @@ class ConfigureController extends Controller
             DB::rollBack();
             return new BaseResponse(STATUS_CODE_UNPROCESSABLE, STATUS_CODE_UNPROCESSABLE, $th->getMessage());
         }
+    }
+
+    /**
+     * Play ids off the request, as a clean list of positive ints.
+     *
+     * @param  mixed  $raw
+     * @return array<int, int>
+     */
+    private function normalizePlayIds($raw): array
+    {
+        if (! is_array($raw)) {
+            $raw = $raw !== null && $raw !== '' ? [$raw] : [];
+        }
+
+        return array_values(array_unique(array_filter(
+            array_map('intval', $raw),
+            fn ($id) => $id > 0
+        )));
+    }
+
+    /**
+     * The names of any plays in $playIds that this league cannot field.
+     *
+     * Only Global Plays are checked: a league's own plays belong to it
+     * whatever they're tagged with, and untagged plays are fielded by
+     * everyone.
+     *
+     * @param  array<int, int>  $playIds
+     * @return \Illuminate\Support\Collection<int, string>
+     */
+    private function mismatchedGlobalPlayNames(array $playIds, int $leagueId): \Illuminate\Support\Collection
+    {
+        $leaguePlayerCount = GlobalPlayVisibility::leaguePlayerCount($leagueId ?: null);
+
+        if (empty($playIds) || ! $leaguePlayerCount) {
+            return collect();
+        }
+
+        return \App\Models\Play::whereIn('id', $playIds)
+            ->where('plays.is_global', true)
+            ->whereNotNull('plays.player_count')
+            ->where('plays.player_count', '!=', $leaguePlayerCount)
+            ->pluck('play_name');
     }
 
      public function configureDefensivePlay(Request $request)

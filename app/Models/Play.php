@@ -31,6 +31,9 @@ class Play extends Model
     protected $casts = [
         'is_global' => 'boolean',
         'is_starter_play' => 'boolean',
+        // Comes back from MySQL as a numeric string otherwise, which makes a
+        // strict comparison against a league's player count quietly false.
+        'player_count' => 'integer',
     ];
 
     public function configuredLeagues()
