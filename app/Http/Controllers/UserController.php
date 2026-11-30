@@ -110,7 +110,38 @@ class UserController extends Controller
         }
         return view('users.index',$data);
     }
-   
+
+    public function create()
+    {
+        return view('users.create');
+    }
+
+    /**
+     * Manually provisions a head coach - the only way to get one onto
+     * staging now that self-signup is disabled and real accounts only come
+     * through the WordPress subscription webhook. Skips straight to
+     * 'approved' since an admin creating the account is itself the approval.
+     */
+    public function store(Request $request)
+    {
+        $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'required|string|email|max:255|unique:users',
+            'password' => 'required|string|min:6',
+        ]);
+
+        User::create([
+            'name' => $request->name,
+            'email' => $request->email,
+            'password' => $request->password,
+            'encrypted_password' => Crypt::encryptString($request->password),
+            'role' => 'head_coach',
+            'status' => 'approved',
+        ]);
+
+        return redirect()->route('users.index')->with('success', 'Head coach account created successfully.');
+    }
+
     public function showResetPasswordForm($id)
     {
         $user = User::findOrFail($id);

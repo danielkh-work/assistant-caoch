@@ -86,6 +86,8 @@ Route::middleware(['auth', 'admin.panel'])->group(function () {
 
      Route::controller(UserController::class)->group(function () {
         Route::get('users', 'index')->name('users.index');
+        Route::get('users/create', 'create')->name('users.create');
+        Route::post('users', 'store')->name('users.store');
         Route::get('users/change-password/{user}', 'changePassword')->name('users.change-password');
         Route::post('users/{user}/update-password', [UserController::class, 'updatePassword'])
     ->name('users.update-password');
