@@ -76,7 +76,7 @@ class PlayPlayerCountValidationTest extends TestCase
     /** @test */
     public function admin_panel_rejects_more_positions_than_the_chosen_player_count()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
 
         $this->actingAs($admin)->post(route('play.store'), $this->adminBasePayload([
             'player_count' => '11',
@@ -89,7 +89,7 @@ class PlayPlayerCountValidationTest extends TestCase
     /** @test */
     public function admin_panel_allows_exactly_the_chosen_player_count()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
 
         $this->actingAs($admin)->post(route('play.store'), $this->adminBasePayload([
             'player_count' => '11',
@@ -103,7 +103,7 @@ class PlayPlayerCountValidationTest extends TestCase
     /** @test */
     public function admin_panel_leaves_untagged_plays_unrestricted()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
 
         $this->actingAs($admin)->post(route('play.store'), $this->adminBasePayload([
             'player_count' => '',
@@ -117,7 +117,7 @@ class PlayPlayerCountValidationTest extends TestCase
     /** @test */
     public function admin_panel_edit_rejects_pushing_an_existing_play_over_its_limit()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $play = Play::create([
             'play_name' => 'Existing Play', 'play_type' => 1, 'zone_selection' => 1,
             'min_expected_yard' => 'short', 'max_expected_yard' => '0',
@@ -138,7 +138,7 @@ class PlayPlayerCountValidationTest extends TestCase
     /** @test */
     public function admin_panel_edit_forces_the_leagues_own_player_count_over_a_conflicting_manual_choice()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $hc = User::factory()->create(['role' => 'head_coach', 'status' => 'approved']);
         $league = $this->makeLeague($hc, 11);
         $play = Play::create([
@@ -163,7 +163,7 @@ class PlayPlayerCountValidationTest extends TestCase
     /** @test */
     public function admin_panel_edit_rejects_against_the_leagues_forced_player_count_not_the_dropdown_value()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $hc = User::factory()->create(['role' => 'head_coach', 'status' => 'approved']);
         $league = $this->makeLeague($hc, 11);
         $play = Play::create([
@@ -188,7 +188,7 @@ class PlayPlayerCountValidationTest extends TestCase
     /** @test */
     public function admin_panel_edit_respects_manual_choice_when_the_league_has_no_stated_player_count()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $hc = User::factory()->create(['role' => 'head_coach', 'status' => 'approved']);
         $league = $this->makeLeague($hc, null);
         $play = Play::create([

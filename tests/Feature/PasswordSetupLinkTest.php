@@ -112,15 +112,20 @@ class PasswordSetupLinkTest extends TestCase
     }
 
     /** @test */
-    public function the_emailed_link_points_at_the_existing_reset_page_and_states_its_limits()
+    public function the_emailed_link_points_at_the_frontend_and_states_its_limits()
     {
+        config(['app.frontend_url' => 'https://staging.app.humandashboard.ca']);
+
         $user = $this->makeExistingUser('linkcheck@example.com');
         $token = Password::broker()->createToken($user);
 
         $mail = (new PasswordSetupLink($token))->toMail($user);
 
-        $this->assertStringContainsString('/password/reset/' . $token, $mail->actionUrl);
+        // Into the Vue app, never the Blade admin reset page.
+        $this->assertStringStartsWith('https://staging.app.humandashboard.ca/reset-password?', $mail->actionUrl);
+        $this->assertStringContainsString('token=' . $token, $mail->actionUrl);
         $this->assertStringContainsString('linkcheck%40example.com', $mail->actionUrl);
+        $this->assertStringNotContainsString('/password/reset/', $mail->actionUrl);
 
         $body = implode(' ', array_merge($mail->introLines, $mail->outroLines));
         $this->assertStringContainsString('60 minutes', $body);

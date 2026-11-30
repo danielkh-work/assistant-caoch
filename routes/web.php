@@ -10,10 +10,8 @@ use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\UserPermissionController;
 use App\Http\Controllers\SubscriptionAdminWebController;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use App\Events\MessageSent;
 
 /*
 |--------------------------------------------------------------------------
@@ -29,32 +27,23 @@ use App\Events\MessageSent;
 Route::get('/', function () {
     return view('welcome');
 });
-Route::get('/pending-users', function () {
-    return view('pending_user');
-})->name('pending-users.index');
-
-Route::get('/test-ethereal', function () {
-    try {
-        Mail::raw('This is a plain text test email from Laravel via Ethereal.', function ($message) {
-            $message->to('test@example.com')
-                ->subject('Test Email from Laravel');
-        });
-
-        return 'Email sent!';
-    } catch (\Exception $e) {
-        return 'Error: ' . $e->getMessage();
-    }
-});
 
 // Self-registration disabled dashboard-wide; admin panel accounts are
 // provisioned internally, dashboard users via the WordPress subscription flow.
 Auth::routes(['register' => false]);
-Route::get('/send-message', function () {
-    
-    broadcast(new MessageSent(['msg' => 'broadcast is working']));
-    return response()->json(['status' => 'Message broadcasted']);
-});
-Route::middleware(['auth'])->group(function () {
+// 'auth' alone used to be the whole gate here, which was only ever safe
+// because the panel's login form accepts one hardcoded address. Password
+// reset logged users in without going near that form, so a coaching account
+// could reach every route below. admin.panel is the gate that does not
+// depend on how the session was obtained.
+Route::middleware(['auth', 'admin.panel'])->group(function () {
+    // Kept (not deleted) because AuthController::approveUser still names
+    // this route; moved in here because it is an admin screen and was
+    // reachable by anyone at all.
+    Route::get('/pending-users', function () {
+        return view('pending_user');
+    })->name('pending-users.index');
+
     Route::get('/home', [App\Http\Controllers\HomeController::class, 'index'])->name('home');
     Route::get('/restore-games', [HomeController::class, 'restoreGames'])->name('games.restore');
     Route::post('/games/{game}/restore-playable', [HomeController::class, 'restorePlayable'])

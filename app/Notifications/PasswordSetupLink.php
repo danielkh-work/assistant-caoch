@@ -2,6 +2,7 @@
 
 namespace App\Notifications;
 
+use App\Support\PasswordResetUrl;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
@@ -42,12 +43,11 @@ class PasswordSetupLink extends Notification
 
     public function toMail(mixed $notifiable): MailMessage
     {
-        // Same named route Laravel's own ResetPassword notification uses, so
-        // this lands on the existing reset page with no new routing.
-        $url = url(route('password.reset', [
-            'token' => $this->token,
-            'email' => $notifiable->getEmailForPasswordReset(),
-        ], false));
+        // Into the Vue application, never the Blade reset page behind
+        // APP_URL. That page belongs to the admin panel: it signs the user
+        // into the web session and lands them on /home, which for a coach
+        // meant arriving inside the administrative dashboard.
+        $url = PasswordResetUrl::for($this->token, $notifiable->getEmailForPasswordReset());
 
         $minutes = config('auth.passwords.' . config('auth.defaults.passwords') . '.expire');
 

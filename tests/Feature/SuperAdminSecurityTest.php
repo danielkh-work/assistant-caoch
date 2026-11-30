@@ -107,9 +107,36 @@ class SuperAdminSecurityTest extends TestCase
         $superAdminRole = \App\Models\Role::where('name', 'super_admin')->first();
         $this->assertNotNull($superAdminRole, 'SuperAdminRoleSeeder must have run');
 
+        // Now refused a step earlier than it used to be: EnsureAdminPanelAccess
+        // keeps coaching accounts out of the Blade panel entirely, so this
+        // never reaches RoleController at all. 403 rather than the previous
+        // 404 - a stronger refusal, for the same guarantee.
         $this->actingAs($headCoach, 'web')
             ->put("/roles/{$superAdminRole->id}", ['name' => 'hijacked', 'permissions' => ['*']])
+            ->assertStatus(403);
+
+        $this->assertSame('super_admin', $superAdminRole->fresh()->name);
+    }
+
+    /**
+     * The controller-level scoping this test was originally written for,
+     * exercised by somebody who IS allowed into the panel - otherwise the
+     * new middleware would hide a regression in it.
+     *
+     * @test
+     */
+    public function role_management_still_cannot_reach_the_super_admin_role_even_for_an_admin()
+    {
+        $admin = \App\Models\User::factory()->admin()->create(['status' => 'approved']);
+        $admin->givePermissionTo(Permission::firstOrCreate(['name' => 'role_permission.manage', 'guard_name' => 'web']));
+
+        $superAdminRole = \App\Models\Role::where('name', 'super_admin')->first();
+
+        $this->actingAs($admin, 'web')
+            ->put("/roles/{$superAdminRole->id}", ['name' => 'hijacked', 'permissions' => ['*']])
             ->assertStatus(404);
+
+        $this->assertSame('super_admin', $superAdminRole->fresh()->name);
     }
 
     /** @test */

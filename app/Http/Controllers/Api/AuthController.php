@@ -360,8 +360,20 @@ class AuthController extends Controller
     {
 
         $user  = auth('sanctum')->user();
-        $user->name =  $request->name;
-        $user->email =  $request->email;
+
+        // Previously assigned straight from the request with no rules at
+        // all - not even `email` or `unique`. That let any signed-in coach
+        // take any address, including one the admin panel's allow list
+        // grants access to. (User::booted() is the backstop; this is the
+        // clean 422 for the honest mistake.)
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'required|email|max:255|unique:users,email,' . $user->id,
+            'image' => 'nullable|image|max:5120',
+        ]);
+
+        $user->name = $validated['name'];
+        $user->email = $validated['email'];
         if($request->hasFile('image')){
 
           $file =  $request->image;
