@@ -5,11 +5,15 @@ namespace App\Http\Controllers\Api;
 use App\Exceptions\ProvisioningConflictException;
 use App\Http\Controllers\Controller;
 use App\Http\Responses\BaseResponse;
+use App\Jobs\SendPasswordSetupLink;
+use App\Models\User;
+use App\Services\PasswordSetupLinkSender;
 use App\Services\StripePaymentVerifier;
 use App\Services\StripeService;
 use App\Services\StripeSubscriptionResolver;
 use App\Services\WordPressUserProvisioningService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Stripe\Exception\ApiErrorException;
 
 /**
@@ -39,7 +43,97 @@ class WordPressSubscriptionSyncController extends Controller
         private StripeSubscriptionResolver $resolver,
         private StripePaymentVerifier $paymentVerifier,
         private WordPressUserProvisioningService $provisioning,
+        private PasswordSetupLinkSender $setupLinkSender,
     ) {
+    }
+
+    /**
+     * Email a brand-new account its password setup link, and report back
+     * honestly whether that actually happened.
+     *
+     * Runs here rather than inside WordPressUserProvisioningService for one
+     * reason: by the time this is called the provisioning transaction has
+     * already committed. Sending from inside it would mean a mail failure
+     * could roll back a payment Stripe has already taken, and would email a
+     * link for an account that then ceased to exist.
+     *
+     * Nothing in here can fail the request. The purchase succeeded and the
+     * account exists; an undeliverable welcome email is a smaller problem
+     * than a 500 that makes WordPress retry the whole provisioning call.
+     *
+     * @return array{created: bool, password_setup_sent: bool}
+     */
+    private function provisionPasswordSetup(User $user): array
+    {
+        $created = $this->provisioning->createdUserOnLastCall();
+
+        if (! $created) {
+            // A renewal, or any other call that found an account that was
+            // already there. Its password, role and data are left alone -
+            // and it must never receive an unexpected "set your password"
+            // email.
+            return ['created' => false, 'password_setup_sent' => false];
+        }
+
+        // An account created from a payment Stripe has not confirmed is
+        // 'pending', not usable yet, so inviting someone to set a password
+        // for it would be premature. They get the link from "Forgot
+        // password" once the webhook approves them.
+        if ($user->status !== 'approved') {
+            return ['created' => true, 'password_setup_sent' => false];
+        }
+
+        $outcome = $this->setupLinkSender->send($user);
+
+        if ($outcome === PasswordSetupLinkSender::FAILED) {
+            // Reporting password_setup_sent = false is the point of the
+            // field: WordPress must not tell a customer to check an inbox
+            // nothing was delivered to.
+            $this->queuePasswordSetupRetry($user);
+        }
+
+        return [
+            'created' => true,
+            'password_setup_sent' => $outcome === PasswordSetupLinkSender::SENT,
+        ];
+    }
+
+    /**
+     * Hand the failed send to the queue, without ever letting that attempt
+     * become the thing that breaks the request.
+     *
+     * Two ways dispatching can bite, both of which would turn a succeeded
+     * payment into a 500 and make WordPress retry the whole provisioning
+     * call:
+     *
+     *  - On the `sync` connection there is no queue at all: dispatch runs
+     *    the job inline, it fails again against the same dead mail server,
+     *    and SyncQueue rethrows straight through this controller. So on
+     *    sync we deliberately do not dispatch - an inline "retry" is not a
+     *    retry, it is the same failure twice plus the latency of a second
+     *    SMTP timeout. It is logged loudly instead, because it means the
+     *    environment has no durable retry and someone should fix that.
+     *  - Any other connection can still throw if the backend itself is
+     *    unreachable (queue table missing, Redis down), hence the catch.
+     */
+    private function queuePasswordSetupRetry(User $user): void
+    {
+        try {
+            if (config('queue.default') === 'sync') {
+                Log::warning('Password setup email failed and QUEUE_CONNECTION=sync, so no durable retry is possible. The customer must use "Forgot password". Configure a real queue connection and a running worker.', [
+                    'user_id' => $user->id,
+                ]);
+
+                return;
+            }
+
+            SendPasswordSetupLink::dispatch($user->id);
+        } catch (\Throwable $e) {
+            Log::error('Could not queue the password setup retry; the account stands and the customer can use "Forgot password".', [
+                'user_id' => $user->id,
+                'exception' => $e->getMessage(),
+            ]);
+        }
     }
 
     public function sync(Request $request)
@@ -108,6 +202,8 @@ class WordPressSubscriptionSyncController extends Controller
             return new BaseResponse(409, 409, $e->getMessage());
         }
 
+        $setup = $this->provisionPasswordSetup($user);
+
         return new BaseResponse(
             STATUS_CODE_OK,
             STATUS_CODE_OK,
@@ -116,6 +212,8 @@ class WordPressSubscriptionSyncController extends Controller
                 'user_id' => $user->id,
                 'email' => $user->email,
                 'status' => $user->status,
+                'created' => $setup['created'],
+                'password_setup_sent' => $setup['password_setup_sent'],
             ]
         );
     }
@@ -181,6 +279,8 @@ class WordPressSubscriptionSyncController extends Controller
             return new BaseResponse(409, 409, $e->getMessage());
         }
 
+        $setup = $this->provisionPasswordSetup($user);
+
         return new BaseResponse(
             STATUS_CODE_OK,
             STATUS_CODE_OK,
@@ -189,6 +289,8 @@ class WordPressSubscriptionSyncController extends Controller
                 'user_id' => $user->id,
                 'email' => $user->email,
                 'status' => $user->status,
+                'created' => $setup['created'],
+                'password_setup_sent' => $setup['password_setup_sent'],
             ]
         );
     }

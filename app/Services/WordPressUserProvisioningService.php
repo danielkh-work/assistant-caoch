@@ -48,8 +48,30 @@ use Illuminate\Support\Str;
  */
 class WordPressUserProvisioningService
 {
+    /**
+     * Whether the most recent provision call created a brand-new account
+     * rather than finding an existing one.
+     *
+     * The caller needs this to decide whether to email a password setup
+     * link, and the returned User cannot answer it: a first purchase and a
+     * renewal both hand back an ordinary User, and Eloquent's
+     * wasRecentlyCreated is no help on the replayed-payment path, which
+     * returns a re-read model. Set inside the transaction, read by the
+     * controller once it has committed.
+     */
+    private bool $createdUser = false;
+
     public function __construct(private StripeSubscriptionResolver $resolver)
     {
+    }
+
+    /**
+     * True when the last provision()/provisionFromPayment() call created
+     * the account. Only meaningful immediately after such a call.
+     */
+    public function createdUserOnLastCall(): bool
+    {
+        return $this->createdUser;
     }
 
     /**
@@ -67,6 +89,11 @@ class WordPressUserProvisioningService
      */
     public function provision(array $identity, array $snapshot): User
     {
+        // Reset per call: the container may hand the same instance to two
+        // requests in a long-running worker, and a stale `true` would email
+        // a setup link to an existing customer.
+        $this->createdUser = false;
+
         return DB::transaction(function () use ($identity, $snapshot) {
             $eligible = $snapshot['status'] === 'active' && $snapshot['payment_status'] === 'paid';
 
@@ -188,6 +215,9 @@ class WordPressUserProvisioningService
      */
     public function provisionFromPayment(array $identity, array $verifiedPayment, int $durationDays): User
     {
+        // See provision() - same reasoning.
+        $this->createdUser = false;
+
         return DB::transaction(function () use ($identity, $verifiedPayment, $durationDays) {
             $reference = $identity['external_payment_reference'];
 
@@ -396,6 +426,11 @@ class WordPressUserProvisioningService
             'external_customer_id' => $identity['external_customer_id'],
         ]);
         $user->assignRole('head_coach');
+
+        // The single place an account comes into existence, so the single
+        // place this flag can honestly be set. Every other path through
+        // this service found a user that already existed.
+        $this->createdUser = true;
 
         return $user;
     }
