@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Responses\BaseResponse;
 use App\Models\Play;
+use App\Models\League;
 use App\Models\OffensiveTargetStrength;
+use App\Services\GlobalPlayVisibility;
+use App\Services\PlayPositionCountValidator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -155,13 +158,14 @@ class PlayController extends Controller
 
 
         $leagueId = (int) $request->league_id;
+        $leaguePlayerCount = GlobalPlayVisibility::leaguePlayerCount($leagueId ?: null);
 
         $query = Play::with(['roles', 'playResults', 'offensiveTargets'])
             ->leftJoin('league_play_overrides', function ($join) use ($leagueId) {
                 $join->on('league_play_overrides.global_play_id', '=', 'plays.id')
                     ->where('league_play_overrides.league_id', '=', $leagueId);
             })
-            ->where(function ($sub) use ($leagueId) {
+            ->where(function ($sub) use ($leagueId, $leaguePlayerCount) {
                 // A Global Play this league has no override row for (not hidden,
                 // not customized - customized ones are already covered by the
                 // branch below, since the clone itself carries this league_id) -
@@ -169,10 +173,17 @@ class PlayController extends Controller
                 // is evaluated live on every request, for every league (new or
                 // old), so promoting/demoting a Global Play's starter status takes
                 // effect everywhere immediately.
-                $sub->where(function ($q) {
+                $sub->where(function ($q) use ($leaguePlayerCount) {
                     $q->where('plays.is_global', true)
                         ->whereNull('league_play_overrides.id')
                         ->where('plays.is_starter_play', true);
+
+                    // Only the Global branch gets the player-count filter. A
+                    // league's own plays stay visible whatever they're tagged
+                    // with - the league owns them, and hiding a coach's own
+                    // saved play over a tag is a different change nobody asked
+                    // for.
+                    GlobalPlayVisibility::applyPlayerCountFilter($q, $leaguePlayerCount);
                 })
                 ->orWhere('plays.league_id', $leagueId);
             })
@@ -331,6 +342,17 @@ class PlayController extends Controller
     {
         $this->normalizePlayTypeRequest($request);
         $request->validate(array_merge($this->hmarkImageValidationRules(), $this->playPayloadValidationRules()));
+
+        // The coach never picks 11 vs 12 here - the league they're already
+        // inside already says which one it is.
+        $playerCount = League::find($request->league_id)->number_of_players ?? null;
+
+        if (PlayPositionCountValidator::exceedsLimit($playerCount, $request->offensive, $request->defensive)) {
+            throw ValidationException::withMessages([
+                'offensive' => ["This league plays {$playerCount}-a-side - only {$playerCount} positions can have a value in one play."],
+            ]);
+        }
+
         DB::beginTransaction();
 
         try {
@@ -338,6 +360,7 @@ class PlayController extends Controller
             $play->offensive_play_type = $request->playType;
             $play->play_name = $request->play_name;
             $play->league_id = $request->league_id;
+            $play->player_count = $playerCount;
             $play->created_by_user_id = auth()->id();
             $play->play_type = $request->play_type;
             $play->quarter = $request->quarter;
@@ -384,6 +407,21 @@ class PlayController extends Controller
                 $groups = [];
             }
             $groups = array_values(array_filter($groups, fn($g) => !is_null($g) && $g !== ''));
+
+            if (!empty($groups) && $playerCount) {
+                // The Groups dropdown only ever offers groups built for this
+                // league's own player count - this is the same rule enforced
+                // server-side, so a direct/tampered request can't attach a
+                // mismatched group the UI would never have shown.
+                $mismatched = \App\Models\TeamGroup::whereIn('id', $groups)
+                    ->where('group_level', '!=', $playerCount)
+                    ->pluck('group_name');
+                if ($mismatched->isNotEmpty()) {
+                    throw ValidationException::withMessages([
+                        'groups' => ["This league plays {$playerCount}-a-side - " . $mismatched->implode(', ') . " isn't built for that."],
+                    ]);
+                }
+            }
 
             if (!empty($groups)) {
                 $play->teamGroups()->sync($groups);
@@ -498,6 +536,26 @@ class PlayController extends Controller
         $request->validate($this->playUpdateValidationRules());
         $this->validateHmarkImagesOnUpdate($request, $play);
 
+        $playerCount = League::find($targetLeagueId)->number_of_players ?? null;
+
+        // Editing a Global Play clones it into this league's playbook. The
+        // listing never offers a Global Play built for a different player
+        // count, so reaching this point with a mismatch means the request
+        // didn't come from the list - refuse it rather than let a direct POST
+        // put a 12-player play into an 11-player league's playbook.
+        if ($play->is_global
+            && GlobalPlayVisibility::isMismatched($play->player_count, $playerCount ? (int) $playerCount : null)) {
+            throw ValidationException::withMessages([
+                'league_id' => ["This league plays {$playerCount}-a-side - this play is built for {$play->player_count}."],
+            ]);
+        }
+
+        if (PlayPositionCountValidator::exceedsLimit($playerCount, $request->offensive, $request->defensive)) {
+            throw ValidationException::withMessages([
+                'offensive' => ["This league plays {$playerCount}-a-side - only {$playerCount} positions can have a value in one play."],
+            ]);
+        }
+
         // Captured before the clone swap below: drives both which row gets
         // edited and the hmark-replace decision further down.
         $wasGlobal = $play->is_global;
@@ -516,6 +574,7 @@ class PlayController extends Controller
             // head coach owns two leagues, honoring a different league_id from the request
             // would silently move this play into the other league's playbook.
             $target->play_type = $request->play_type;
+            $target->player_count = $playerCount;
 
             if ($request->filled('playType')) {
                 $target->offensive_play_type = $request->playType;
@@ -728,6 +787,17 @@ class PlayController extends Controller
             return response()->json(['message' => 'You are not allowed to restore this play.'], 403);
         }
 
+        // Restoring drops the "hidden" override so the play returns to the
+        // listing - but a play built for a different player count would be
+        // filtered straight back out, so the restore would look like it
+        // silently failed. Say why instead.
+        $leaguePlayerCount = GlobalPlayVisibility::leaguePlayerCount($leagueId);
+        if (GlobalPlayVisibility::isMismatched($play->player_count, $leaguePlayerCount)) {
+            throw ValidationException::withMessages([
+                'play' => ["This league plays {$leaguePlayerCount}-a-side - this play is built for {$play->player_count}."],
+            ]);
+        }
+
         \App\Models\LeaguePlayOverride::where([
             'league_id' => $leagueId, 'global_play_id' => $play->id, 'status' => 'hidden',
         ])->delete();
@@ -748,7 +818,13 @@ class PlayController extends Controller
         $hiddenIds = \App\Models\LeaguePlayOverride::where(['league_id' => $leagueId, 'status' => 'hidden'])
             ->pluck('global_play_id');
 
-        $plays = Play::whereIn('id', $hiddenIds)->get();
+        // This list exists to be restored from, so it holds to the same
+        // player-count rule restore() does - offering a play that restore()
+        // would refuse is just a dead button.
+        $plays = GlobalPlayVisibility::applyPlayerCountFilter(
+            Play::whereIn('id', $hiddenIds),
+            GlobalPlayVisibility::leaguePlayerCount($leagueId)
+        )->get();
 
         return new BaseResponse(STATUS_CODE_OK, STATUS_CODE_OK, 'Hidden global plays', $plays);
     }
