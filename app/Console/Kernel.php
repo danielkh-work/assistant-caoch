@@ -13,6 +13,10 @@ class Kernel extends ConsoleKernel
     protected function schedule(Schedule $schedule): void
     {
         $schedule->command('game-modes:expire-stale')->everyMinute()->withoutOverlapping();
+
+        // Catches a Stripe webhook that was missed, lost, or never
+        // delivered - see ReconcileStripeSubscriptions's class doc.
+        $schedule->command('subscriptions:reconcile')->hourly()->withoutOverlapping();
     }
 
     /**

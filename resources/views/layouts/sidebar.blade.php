@@ -113,6 +113,20 @@
                     </a>
                 </li>
 
+                @hasrole('super_admin')
+                    <li class="nav-item">
+                        <a
+                        href="{{ route('admin.subscriptions.index') }}"
+                            class="{{ Request::is('admin/subscriptions*') ? 'nav-link active' : 'nav-link' }}"
+                            >
+                            <i class="nav-icon fas fa-id-card"></i>
+                            <p>
+                                Subscription Management
+                            </p>
+                        </a>
+                    </li>
+                @endhasrole
+
                 {{-- <li class="nav-item">
                     <a
                     href="{{ route('permissions.index') }}"

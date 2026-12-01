@@ -8,11 +8,10 @@ use App\Http\Controllers\HomeController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\UserPermissionController;
+use App\Http\Controllers\SubscriptionAdminWebController;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use App\Events\MessageSent;
 
 /*
 |--------------------------------------------------------------------------
@@ -28,30 +27,23 @@ use App\Events\MessageSent;
 Route::get('/', function () {
     return view('welcome');
 });
-Route::get('/pending-users', function () {
-    return view('pending_user');
-})->name('pending-users.index');
 
-Route::get('/test-ethereal', function () {
-    try {
-        Mail::raw('This is a plain text test email from Laravel via Ethereal.', function ($message) {
-            $message->to('test@example.com')
-                ->subject('Test Email from Laravel');
-        });
+// Self-registration disabled dashboard-wide; admin panel accounts are
+// provisioned internally, dashboard users via the WordPress subscription flow.
+Auth::routes(['register' => false]);
+// 'auth' alone used to be the whole gate here, which was only ever safe
+// because the panel's login form accepts one hardcoded address. Password
+// reset logged users in without going near that form, so a coaching account
+// could reach every route below. admin.panel is the gate that does not
+// depend on how the session was obtained.
+Route::middleware(['auth', 'admin.panel'])->group(function () {
+    // Kept (not deleted) because AuthController::approveUser still names
+    // this route; moved in here because it is an admin screen and was
+    // reachable by anyone at all.
+    Route::get('/pending-users', function () {
+        return view('pending_user');
+    })->name('pending-users.index');
 
-        return 'Email sent!';
-    } catch (\Exception $e) {
-        return 'Error: ' . $e->getMessage();
-    }
-});
-
-Auth::routes();
-Route::get('/send-message', function () {
-    
-    broadcast(new MessageSent(['msg' => 'broadcast is working']));
-    return response()->json(['status' => 'Message broadcasted']);
-});
-Route::middleware(['auth'])->group(function () {
     Route::get('/home', [App\Http\Controllers\HomeController::class, 'index'])->name('home');
     Route::get('/restore-games', [HomeController::class, 'restoreGames'])->name('games.restore');
     Route::post('/games/{game}/restore-playable', [HomeController::class, 'restorePlayable'])
@@ -94,6 +86,8 @@ Route::middleware(['auth'])->group(function () {
 
      Route::controller(UserController::class)->group(function () {
         Route::get('users', 'index')->name('users.index');
+        Route::get('users/create', 'create')->name('users.create');
+        Route::post('users', 'store')->name('users.store');
         Route::get('users/change-password/{user}', 'changePassword')->name('users.change-password');
         Route::post('users/{user}/update-password', [UserController::class, 'updatePassword'])
     ->name('users.update-password');
@@ -132,6 +126,20 @@ Route::middleware(['auth'])->group(function () {
     Route::controller(UserPermissionController::class)->group(function () {
         Route::get('users/{user}/permissions', 'edit')->name('users.permissions.edit');
         Route::put('users/{user}/permissions', 'update')->name('users.permissions.update');
+    });
+
+    // Stricter than the rest of this panel (role_permission.manage, which
+    // head_coach already holds via the '*' wildcard - see RoleController's
+    // own scoping to Role::userType() for why that's safe there but not
+    // here): subscription_access_override is the one thing a Head Coach
+    // must never be able to grant themselves, so this is gated on the
+    // actual super_admin Spatie role instead.
+    Route::middleware(['role:super_admin'])->controller(SubscriptionAdminWebController::class)->group(function () {
+        Route::get('admin/subscriptions', 'index')->name('admin.subscriptions.index');
+        Route::get('admin/subscriptions/settings', 'settingsForm')->name('admin.subscriptions.settings.edit');
+        Route::put('admin/subscriptions/settings', 'updateSettings')->name('admin.subscriptions.settings.update');
+        Route::get('admin/subscriptions/{id}', 'show')->name('admin.subscriptions.show');
+        Route::post('admin/subscriptions/{id}/override', 'toggleOverride')->name('admin.subscriptions.override');
     });
 
 });

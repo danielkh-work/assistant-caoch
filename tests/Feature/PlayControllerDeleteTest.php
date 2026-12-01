@@ -36,7 +36,7 @@ class PlayControllerDeleteTest extends TestCase
     /** @test */
     public function a_play_with_no_game_history_can_be_deleted()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $play = $this->makePlay('Unused Play');
 
         $this->actingAs($admin)->delete(route('play.destroy', $play->id));
@@ -50,7 +50,7 @@ class PlayControllerDeleteTest extends TestCase
         // A redirect response to an XHR DELETE makes the browser's redirect-follow
         // re-issue as DELETE against the Location URL, which 405s even though the
         // play is already gone - AJAX callers must get plain JSON back instead.
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $play = $this->makePlay('Ajax Delete Play');
 
         $response = $this->actingAs($admin)->delete(
@@ -67,7 +67,7 @@ class PlayControllerDeleteTest extends TestCase
     /** @test */
     public function a_play_used_in_a_match_can_still_be_deleted_and_its_history_rows_go_with_it()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $play = $this->makePlay('Played Play');
         $this->logPlayUsage($play);
         $this->logPlayUsage($play);
@@ -82,7 +82,7 @@ class PlayControllerDeleteTest extends TestCase
     /** @test */
     public function bulk_delete_removes_every_selected_play_and_its_history_rows()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $unused = $this->makePlay('Bulk Unused Play');
         $used = $this->makePlay('Bulk Used Play');
         $this->logPlayUsage($used);
@@ -100,7 +100,7 @@ class PlayControllerDeleteTest extends TestCase
     /** @test */
     public function the_admin_datatable_tells_the_delete_button_how_much_history_a_play_has()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $used = $this->makePlay('History Count Play');
         $this->logPlayUsage($used);
         $this->logPlayUsage($used);
@@ -122,7 +122,7 @@ class PlayControllerDeleteTest extends TestCase
     /** @test */
     public function bulk_delete_requires_at_least_one_id()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
 
         $response = $this->actingAs($admin)->post(route('play.bulk-destroy'), ['ids' => []]);
 

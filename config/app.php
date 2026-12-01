@@ -57,6 +57,20 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Frontend URL
+    |--------------------------------------------------------------------------
+    |
+    | Where the Vue application lives. Customer-facing links in emails are
+    | built from this, never from APP_URL - APP_URL points at this API and
+    | its Blade admin panel, which is not somewhere a customer should ever
+    | be sent.
+    |
+    */
+
+    'frontend_url' => env('FRONTEND_URL', 'http://localhost:5173'),
+
     'asset_url' => env('ASSET_URL'),
 
     /*

@@ -29,7 +29,7 @@
                                 {{ session('success') }}
                             </div>
                         @endif
-                <!-- <a href="{{ route('players.create') }}" class="btn btn-success">Add Player</a> -->
+                <a href="{{ route('users.create') }}" class="btn btn-success">Add Head Coach</a>
                 <br>
                 </div>
             </div>
