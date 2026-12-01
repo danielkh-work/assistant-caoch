@@ -31,12 +31,14 @@ class ReconcileStripeSubscriptions extends Command
     public function handle(
         StripeService $stripe,
         StripeSubscriptionResolver $resolver,
-        WordPressUserProvisioningService $provisioning
+        WordPressUserProvisioningService $provisioning,
+        \App\Services\StripeDisputeHandler $disputes,
+        \App\Services\SubscriptionEntitlementCalculator $calculator
     ): int {
+        $failures = $this->reconcileDisputes($stripe, $disputes, $calculator);
+
         $subscriptions = WordPressSubscription::all();
         $this->info("Reconciling {$subscriptions->count()} subscription(s) against Stripe...");
-
-        $failures = 0;
 
         foreach ($subscriptions as $row) {
             try {
@@ -59,5 +61,46 @@ class ReconcileStripeSubscriptions extends Command
         $this->info("Reconciliation complete. {$failures} failure(s).");
 
         return $failures === 0 ? self::SUCCESS : self::FAILURE;
+    }
+
+    /**
+     * Re-read every dispute that is still open and re-apply it.
+     *
+     * A missed charge.dispute.closed is the expensive case: the webhook is
+     * the only thing that would otherwise restore a customer whose dispute
+     * the merchant won, so without this they stay locked out indefinitely.
+     * Settled disputes are skipped - their outcome cannot change.
+     */
+    private function reconcileDisputes(
+        StripeService $stripe,
+        \App\Services\StripeDisputeHandler $disputes,
+        \App\Services\SubscriptionEntitlementCalculator $calculator
+    ): int {
+        $open = \App\Models\PaymentDispute::whereNull('closed_at')->get();
+
+        if ($open->isEmpty()) {
+            $this->info('No open disputes to reconcile.');
+
+            return 0;
+        }
+
+        $this->info("Reconciling {$open->count()} open dispute(s) against Stripe...");
+
+        $failures = 0;
+
+        foreach ($open as $record) {
+            try {
+                $dispute = $stripe->retrieveDispute($record->stripe_dispute_id);
+
+                // now(), not the original event time: this is a fresh read
+                // of current state and must win over anything recorded.
+                $disputes->handle($dispute, 'charge.dispute.updated', now());
+            } catch (Throwable $e) {
+                $failures++;
+                $this->error("Failed to reconcile dispute {$record->stripe_dispute_id}: {$e->getMessage()}");
+            }
+        }
+
+        return $failures;
     }
 }

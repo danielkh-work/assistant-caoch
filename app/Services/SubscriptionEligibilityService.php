@@ -61,7 +61,14 @@ class SubscriptionEligibilityService
         // last_paid_through_at (not the current, mutable payment_status) is
         // the historical signal: it is set once a payment succeeds and is
         // never cleared by a later failed renewal or cancellation.
-        $everPaid = $subscriptions->contains(fn ($subscription) => $subscription->last_paid_through_at !== null);
+        // Disputed and refunded payments are excluded: somebody who charged
+        // their only payment back HAS paid once, and must not get a grace
+        // period out of it.
+        $everPaid = $subscriptions->contains(
+            fn ($subscription) => $subscription->last_paid_through_at !== null
+                && ! $subscription->isDisputeBlocking()
+                && $subscription->status !== 'refunded'
+        );
         if (! $everPaid) {
             return false;
         }
@@ -89,7 +96,9 @@ class SubscriptionEligibilityService
         }
 
         $latestPaidThrough = $subscriptions
-            ->filter(fn ($subscription) => $subscription->last_paid_through_at !== null)
+            ->filter(fn ($subscription) => $subscription->last_paid_through_at !== null
+                && ! $subscription->isDisputeBlocking()
+                && $subscription->status !== 'refunded')
             ->max('last_paid_through_at');
 
         if (! $latestPaidThrough) {
