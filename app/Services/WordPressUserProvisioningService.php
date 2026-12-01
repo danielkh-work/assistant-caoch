@@ -276,6 +276,7 @@ class WordPressUserProvisioningService
                 'starts_at' => $eligible ? now() : null,
                 'expires_at' => $expiresAt,
                 'last_paid_through_at' => $expiresAt,
+                'granted_days' => $durationDays,
                 'payment_amount' => $verifiedPayment['amount'],
                 'payment_currency' => $verifiedPayment['currency'],
             ]);
@@ -365,15 +366,21 @@ class WordPressUserProvisioningService
         $row->status = 'refunded';
         $row->payment_status = 'refunded';
         $row->expires_at = now();
-        // Also cleared, not just expires_at: a grace period is meant to
-        // cover a lapsed renewal, not a revoked one - leaving this row's
-        // last_paid_through_at in place would still let it win the
-        // across-all-rows max() in SubscriptionEligibilityService and grant
-        // a grace window off a payment that no longer exists. Any other
-        // legitimate payment's row is untouched and still contributes its
-        // own last_paid_through_at normally.
         $row->last_paid_through_at = null;
         $row->save();
+
+        // Clearing this row alone was not enough, and that was a real hole.
+        // Each row's expires_at is cumulative - an early renewal's date is
+        // built on top of the previous payment's - so a later row kept
+        // carrying the refunded payment's days and the customer kept access
+        // they had been given their money back for. Replaying the
+        // entitlement from the payments that are still valid removes
+        // exactly the refunded days and nothing else.
+        $user = User::find($row->user_id);
+
+        if ($user) {
+            app(SubscriptionEntitlementCalculator::class)->recalculateFor($user);
+        }
     }
 
     /**

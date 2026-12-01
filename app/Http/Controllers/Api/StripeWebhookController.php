@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\StripeWebhookEvent;
+use App\Services\StripeDisputeHandler;
 use App\Services\StripePaymentVerifier;
 use App\Services\StripeService;
 use App\Services\StripeSubscriptionResolver;
@@ -49,6 +50,11 @@ class StripeWebhookController extends Controller
         'payment_intent.succeeded',
         'payment_intent.payment_failed',
         'charge.refunded',
+        'charge.dispute.created',
+        'charge.dispute.updated',
+        'charge.dispute.closed',
+        'charge.dispute.funds_withdrawn',
+        'charge.dispute.funds_reinstated',
     ];
 
     public function __construct(
@@ -56,6 +62,7 @@ class StripeWebhookController extends Controller
         private StripeSubscriptionResolver $resolver,
         private StripePaymentVerifier $paymentVerifier,
         private WordPressUserProvisioningService $provisioning,
+        private StripeDisputeHandler $disputes,
     ) {
     }
 
@@ -138,6 +145,20 @@ class StripeWebhookController extends Controller
     {
         if ($event->type === 'charge.refunded') {
             $this->processRefund($event);
+
+            return;
+        }
+
+        if (str_starts_with($event->type, 'charge.dispute.')) {
+            // The dispute object is already Stripe-signature-verified, and
+            // every field read from it is an immutable fact about this
+            // event. The handler re-reads the local state under a lock and
+            // guards against out-of-order delivery itself.
+            $this->disputes->handle(
+                $event->data->object,
+                $event->type,
+                Carbon::createFromTimestamp($event->created)
+            );
 
             return;
         }
