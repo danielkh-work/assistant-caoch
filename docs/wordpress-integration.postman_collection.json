@@ -1,0 +1,194 @@
+{
+  "info": {
+    "name": "Dashboard WordPress/Stripe Integration",
+    "description": "Dummy credentials only - replace {{integration_secret}} with the real WORDPRESS_SYNC_SECRET and {{base_url}} with the real dashboard domain before use. Never commit real values back into this file.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://dashboard.example.com" },
+    { "key": "integration_secret", "value": "dummy-shared-secret-replace-me" }
+  ],
+  "item": [
+    {
+      "name": "PaymentIntent mode (your actual setup - WooCommerce Stripe Gateway, no Subscriptions plugin)",
+      "item": [
+        {
+          "name": "Register/renew - new account from a verified payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_payment_reference\": \"pi_dummy789\",\n  \"plan\": \"monthly_pro\",\n  \"initial_password\": \"the-password-the-user-chose-on-wordpress\"\n}"
+            },
+            "description": "No external_subscription_id field at all - that's what selects PaymentIntent mode. See docs/wordpress-integration.md section 1b. The six configured plan keys are monthly_starter/monthly_pro/monthly_elite/annual_starter/annual_pro/annual_elite - each request's verified Stripe amount+currency must exactly match its plan's configured CAD price."
+          },
+          "response": []
+        },
+        {
+          "name": "Renewal - same customer, new payment reference",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_payment_reference\": \"pi_dummy_renewal_002\",\n  \"plan\": \"monthly_pro\"\n}"
+            },
+            "description": "Extends the existing account's access, stacking on top of any remaining time from a prior payment if renewed early. Does not touch its password or role - initial_password is omitted here on purpose, matching what a real renewal call should send (nothing, since the account already exists)."
+          },
+          "response": []
+        },
+        {
+          "name": "Unconfigured plan -> 422 (e.g. the Popular tier, before its duration/price is confirmed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_payment_reference\": \"pi_dummy_popular\",\n  \"plan\": \"popular\"\n}"
+            },
+            "description": "Expect 422 - 'popular' is deliberately not in the dashboard's plan config until its real duration AND price are confirmed."
+          },
+          "response": []
+        },
+        {
+          "name": "Price mismatch -> 422 (a cheaper payment claiming a pricier/longer plan)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_payment_reference\": \"pi_dummy_cheap_payment_claiming_annual_elite\",\n  \"plan\": \"annual_elite\"\n}"
+            },
+            "description": "Expect 422 - rejected if the PaymentIntent's real verified amount/currency on Stripe does not exactly match annual_elite's configured $5,988.00 CAD. The claimed plan name alone never grants anything."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Subscription mode (native Stripe Subscriptions - not your current setup)",
+      "item": [
+        {
+          "name": "Register/renew a subscription - new account",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_subscription_id\": \"sub_dummy456\",\n  \"external_payment_reference\": \"pi_dummy789\",\n  \"initial_password\": \"the-password-the-user-chose-on-wordpress\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Register/renew - without initial_password (fallback path)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_subscription_id\": \"sub_dummy456\"\n}"
+            },
+            "description": "No initial_password - account is still created/renewed; the user resets their password via the dashboard's Forgot Password flow before first login."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Error responses (both modes)",
+      "item": [
+        {
+          "name": "Missing/invalid secret -> 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\",\n  \"name\": \"Jane Coach\",\n  \"external_customer_id\": \"cus_dummy123\",\n  \"external_payment_reference\": \"pi_dummy456\",\n  \"plan\": \"monthly_pro\"\n}"
+            },
+            "description": "Expect 401 - the X-Integration-Secret header is intentionally omitted here to demonstrate the error response."
+          },
+          "response": []
+        },
+        {
+          "name": "Validation failure -> 422 (missing required fields)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Integration-Secret", "value": "{{integration_secret}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/integrations/wordpress/subscription",
+              "host": ["{{base_url}}"],
+              "path": ["api", "integrations", "wordpress", "subscription"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"coach@example.com\"\n}"
+            },
+            "description": "Expect 422 - name/external_customer_id and (for PaymentIntent mode) external_payment_reference/plan are missing."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

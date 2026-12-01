@@ -29,7 +29,26 @@ class UserFactory extends Factory
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
             'remember_token' => Str::random(10),
+            'status' => 'approved',
         ];
+    }
+
+    /**
+     * A platform administrator, for tests that exercise the Blade admin
+     * panel.
+     *
+     * Needed because `users.role` defaults to 'head_coach' - the enum has
+     * no administrator value - so a plain factory user is indistinguishable
+     * from a coach and is refused by EnsureAdminPanelAccess. Tests that act
+     * on admin screens were previously authenticating as a head coach,
+     * which is the very thing that made the panel reachable from a customer
+     * password-reset link.
+     */
+    public function admin(): static
+    {
+        return $this->afterCreating(function ($user) {
+            $user->assignRole('super_admin');
+        });
     }
 
     /**

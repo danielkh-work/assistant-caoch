@@ -71,6 +71,11 @@ class Kernel extends HttpKernel
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
         'ensure.active' => \App\Http\Middleware\EnsureUserIsActive::class,
+        'verify.wordpress.secret' => \App\Http\Middleware\VerifyWordPressSyncSecret::class,
+        // Built, tested, and NOT attached to any route yet - see
+        // EnsureSubscriptionIsActive's class doc for why.
+        'ensure.subscribed' => \App\Http\Middleware\EnsureSubscriptionIsActive::class,
+        'admin.panel' => \App\Http\Middleware\EnsureAdminPanelAccess::class,
         'role' => RoleMiddleware::class,
         'permission' => PermissionMiddleware::class,
         'role_or_permission' => RoleOrPermissionMiddleware::class,

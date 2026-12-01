@@ -25,6 +25,9 @@ use App\Http\Controllers\Api\DefensivePlayParameterController;
 use App\Http\Controllers\Api\BenchPlayerController;
 use App\Http\Controllers\Api\BroadCastScoreController;
 use App\Http\Controllers\Api\MatchPlaysController;
+use App\Http\Controllers\Api\WordPressSubscriptionSyncController;
+use App\Http\Controllers\Api\StripeWebhookController;
+use App\Http\Controllers\Api\SubscriptionAdminController;
 use App\Http\Controllers\QBController;
 use App\Http\Controllers\PersionalGroupingController;
 
@@ -109,11 +112,35 @@ Route::middleware('auth:sanctum')->group(function () {
 });
 
 
+// Logout and change-password stay reachable even for a user whose
+// subscription has lapsed - "do not block logout or subscription recovery
+// flows" (Phase 4 spec section 5). Everything else below that genuinely
+// needs an active subscription moves to the ensure.subscribed group.
 Route::middleware(['auth:sanctum', 'ensure.active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
+    Route::post('change-password',[AuthController::class,'changePassword'])->name('password.change');
+});
+
+// Super Admin subscription-override/settings management. Deliberately not
+// behind ensure.subscribed - a Super Admin must be able to manage every
+// account's override even if their own account has no subscription.
+//
+// Gated by role:super_admin, not permission:subscription.override.manage -
+// head_coach already holds Spatie's '*' wildcard permission (see
+// UserTypeRolesSeeder's own comment on why: it's a catch-all for other
+// permission-based middleware), which would satisfy ANY permission check,
+// silently defeating a permission-based gate here. A role check has no such
+// wildcard escape hatch.
+Route::middleware(['auth:sanctum', 'ensure.active', 'role:super_admin'])->group(function () {
+    Route::get('/admin/subscriptions/head-coaches', [SubscriptionAdminController::class, 'listHeadCoaches']);
+    Route::patch('/admin/subscriptions/head-coaches/{id}/override', [SubscriptionAdminController::class, 'updateOverride']);
+    Route::get('/admin/subscriptions/settings', [SubscriptionAdminController::class, 'getSettings']);
+    Route::put('/admin/subscriptions/settings', [SubscriptionAdminController::class, 'updateSettings']);
+});
+
+Route::middleware(['auth:sanctum', 'ensure.active', 'ensure.subscribed'])->group(function () {
     Route::post('userUpdate',[AuthController::class,'userUpdate']);
     Route::post('save-sport',[AuthController::class,'saveSport']);
-    Route::post('change-password',[AuthController::class,'changePassword'])->name('password.change');
     Route::get('assistant-coaches', [AssistantCoachController::class, 'index'])->name('assistant-coaches.index')->middleware('permission:assistant_coach.view');
     Route::post('assistant-coaches', [AssistantCoachController::class, 'store'])->name('assistant-coaches.store')->middleware('permission:assistant_coach.manage');
     Route::get('assistant-coaches/{id}', [AssistantCoachController::class, 'show'])->name('assistant-coaches.show')->middleware('permission:assistant_coach.view');
@@ -173,7 +200,6 @@ Route::middleware(['auth:sanctum', 'ensure.active'])->group(function () {
     //profile
     Route::get('view-profile',[AuthController::class,'viewProfile'])->name('view-profile');
     Route::post('profile-update',[AuthController::class,'profileUpdate'])->name('profile-update');
-    Route::post('change-password',[AuthController::class,'changePassword'])->name('profile-update');
 
     // upload Play
     Route::post('/uplaod-play',[PlayController::class,'store'])->name('uplaod-play')->middleware('permission:play.create');
@@ -332,11 +358,21 @@ Route::middleware(['auth:sanctum', 'ensure.active'])->group(function () {
 });
 
 // start-game-mode
-Route::post('/register', [AuthController::class, 'register']);
+// Public dashboard self-registration is disabled: accounts are provisioned
+// from a verified WordPress subscription purchase instead (see
+// WordPressUserProvisioningService / WordPressSubscriptionSyncController).
+// Route::post('/register', [AuthController::class, 'register']);
+// Route::post('/signup-request', [AuthController::class, 'signupRequest']);
+Route::post('/integrations/wordpress/subscription', [WordPressSubscriptionSyncController::class, 'sync'])
+    ->middleware(['verify.wordpress.secret', 'throttle:30,1']);
+
+// Stripe's own webhook - authenticated purely by Stripe-Signature (see
+// StripeWebhookController), a different trust channel than the WordPress
+// shared secret above, so no verify.wordpress.secret here.
+Route::post('/integrations/stripe/webhook', [StripeWebhookController::class, 'handle'])
+    ->middleware('throttle:120,1');
 Route::post('/login', [AuthController::class, 'login']);
-Route::post('/signup-request', [AuthController::class, 'signupRequest']);
 Route::get('/approve-user/{id}', [AuthController::class, 'approveUser'])->middleware(['auth:sanctum', 'permission:pending_user.approve']);
 Route::post('/verify-code', [AuthController::class, 'verifyCode']);
-Route::post('/login', [AuthController::class, 'login']);
 Route::post('/forget-password',[AuthController::class,'forgotPassword'])->name('forget.change');
 Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('password.reset');

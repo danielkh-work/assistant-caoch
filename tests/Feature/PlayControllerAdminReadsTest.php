@@ -28,7 +28,7 @@ class PlayControllerAdminReadsTest extends TestCase
     /** @test */
     public function admin_can_set_all_three_reads_when_creating_a_play()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
 
         $this->actingAs($admin)->post(route('play.store'), $this->basePlayPayload());
 
@@ -41,7 +41,7 @@ class PlayControllerAdminReadsTest extends TestCase
     /** @test */
     public function admin_can_update_all_three_reads_on_an_existing_play()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $play = Play::create([
             'play_name' => 'Pre-Existing Play', 'play_type' => 1, 'zone_selection' => 1,
             'min_expected_yard' => 'short', 'max_expected_yard' => '0',

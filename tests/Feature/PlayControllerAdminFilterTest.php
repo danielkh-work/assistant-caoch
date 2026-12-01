@@ -46,7 +46,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_filters_by_strategies()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $this->makePlay('Red Zone Admin Play', ['strategies' => 'red zone']);
         $this->makePlay('Regular Admin Play', ['strategies' => 'regular']);
 
@@ -62,7 +62,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_filters_by_preferred_down()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $this->makePlay('Third Down Admin Play', ['preferred_down' => '3']);
         $this->makePlay('First Down Admin Play', ['preferred_down' => '1']);
 
@@ -78,7 +78,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_filters_by_yardage_gain_and_play_target()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $this->makePlay('Long Defensive Play', ['min_expected_yard' => 'long', 'possession' => 'defensive']);
         $this->makePlay('Short Offensive Play', ['min_expected_yard' => 'short', 'possession' => 'offensive']);
 
@@ -94,7 +94,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_yardage_gain_filter_always_also_returns_open_down_plays()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $this->makePlay('Long Admin Play Open', ['min_expected_yard' => 'long']);
         $this->makePlay('Short Admin Play Open', ['min_expected_yard' => 'short']);
         $this->makePlay('Open Down Admin Play', ['min_expected_yard' => 'open_down']);
@@ -112,7 +112,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_selecting_the_open_down_filter_itself_returns_every_yardage_gain()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $this->makePlay('Long Admin Play Selected Open', ['min_expected_yard' => 'long']);
         $this->makePlay('Short Admin Play Selected Open', ['min_expected_yard' => 'short']);
         $this->makePlay('Open Down Admin Play Selected', ['min_expected_yard' => 'open_down']);
@@ -130,7 +130,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_filters_by_multiple_yardage_gains_and_play_targets()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $this->makePlay('Long Admin Play', ['min_expected_yard' => 'long', 'possession' => 'offensive']);
         $this->makePlay('Short Admin Play', ['min_expected_yard' => 'short', 'possession' => 'defensive']);
         $this->makePlay('Medium Admin Play', ['min_expected_yard' => 'medium', 'possession' => 'offensive']);
@@ -148,7 +148,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_scope_global_returns_only_global_plays()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $league = $this->makeLeague($admin);
         $this->makePlay('Global Scoped Play');
         $this->makePlay('League Scoped Play', ['is_global' => false, 'league_id' => $league->id]);
@@ -165,7 +165,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function admin_datatable_scope_league_returns_only_league_plays_and_their_league_name()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $league = $this->makeLeague($admin);
         $this->makePlay('Global Scoped Play Two');
         $this->makePlay('League Scoped Play Two', ['is_global' => false, 'league_id' => $league->id]);
@@ -186,7 +186,7 @@ class PlayControllerAdminFilterTest extends TestCase
     /** @test */
     public function global_ids_endpoint_for_select_all_also_respects_the_filters()
     {
-        $admin = User::factory()->create(['status' => 'approved']);
+        $admin = User::factory()->admin()->create(['status' => 'approved']);
         $match = $this->makePlay('Matching Global Ids Play', ['strategies' => 'aggressive']);
         $nonMatch = $this->makePlay('Non Matching Global Ids Play', ['strategies' => 'regular']);
 
