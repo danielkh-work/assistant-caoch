@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Exceptions\ProvisioningConflictException;
 use App\Models\ProcessedStripePayment;
 use App\Models\User;
+use App\Models\UserStripeCustomer;
 use App\Models\WordPressSubscription;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -97,7 +98,7 @@ class WordPressUserProvisioningService
         return DB::transaction(function () use ($identity, $snapshot) {
             $eligible = $snapshot['status'] === 'active' && $snapshot['payment_status'] === 'paid';
 
-            $user = User::where('external_customer_id', $identity['external_customer_id'])->first();
+            $user = $this->findByCustomerId($identity['external_customer_id']);
 
             if ($user) {
                 $this->assertNoRoleConflict($user, $identity);
@@ -241,7 +242,7 @@ class WordPressUserProvisioningService
             // concurrent call blocks here until the first commits its new
             // wordpress_subscriptions row, and then correctly sees it when
             // computing its own extension in extendFromCurrentAccess().
-            $user = User::where('external_customer_id', $identity['external_customer_id'])->lockForUpdate()->first();
+            $user = $this->findByCustomerId($identity['external_customer_id'], lock: true);
 
             if (! $claimed) {
                 // Already processed. Still resolve/return the user (e.g. the
@@ -395,22 +396,28 @@ class WordPressUserProvisioningService
         $emailMatch = User::where('email', $identity['email'])->lockForUpdate()->first();
 
         if ($emailMatch) {
-            if ($emailMatch->external_customer_id !== null
-                && $emailMatch->external_customer_id !== $identity['external_customer_id']) {
-                Log::warning('WordPress provisioning: email is already linked to a different Stripe customer id.', [
-                    'email' => $identity['email'],
-                    'existing_user_id' => $emailMatch->id,
-                    'existing_external_customer_id' => $emailMatch->external_customer_id,
-                    'incoming_external_customer_id' => $identity['external_customer_id'],
-                ]);
+            $this->assertNoRoleConflict($emailMatch, $identity);
 
-                throw new ProvisioningConflictException(
-                    'This email is already linked to a different subscription. Manual review required.'
-                );
+            if ($emailMatch->external_customer_id === null) {
+                // First payment against an account that had none. Unchanged
+                // behaviour: adopt it as the primary id.
+                $emailMatch->external_customer_id = $identity['external_customer_id'];
+            } elseif ($emailMatch->external_customer_id !== $identity['external_customer_id']) {
+                // A returning buyer arriving as a different Stripe customer
+                // - the commonest cause being a guest checkout the first
+                // time and a signed-in one the next. Refusing this was
+                // wrong; it is the same person and the same email.
+                //
+                // But it is only linked when Stripe's OWN Customer record
+                // carries this account's email. The caller has already
+                // fetched that Customer and compared it. A payer-supplied
+                // receipt_email is NOT enough: anyone can type any address
+                // into a guest checkout, and linking on that would let a
+                // stranger attach their payment to someone else's account.
+                // That case still raises a conflict for a human to judge.
+                $this->linkAdditionalCustomerOrReject($emailMatch, $identity);
             }
 
-            $this->assertNoRoleConflict($emailMatch, $identity);
-            $emailMatch->external_customer_id = $identity['external_customer_id'];
             $this->approveIfEligibleAndPending($emailMatch, $eligible);
             $emailMatch->save();
 
@@ -433,6 +440,76 @@ class WordPressUserProvisioningService
         $this->createdUser = true;
 
         return $user;
+    }
+
+    /**
+     * The account a Stripe customer id belongs to - whether it is the
+     * primary id on the user row or one linked to it later.
+     */
+    private function findByCustomerId(string $customerId, bool $lock = false): ?User
+    {
+        $query = User::where('external_customer_id', $customerId);
+
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        $user = $query->first();
+
+        if ($user) {
+            return $user;
+        }
+
+        $link = UserStripeCustomer::where('external_customer_id', $customerId)->first();
+
+        if (! $link) {
+            return null;
+        }
+
+        $linked = User::whereKey($link->user_id);
+
+        if ($lock) {
+            $linked->lockForUpdate();
+        }
+
+        return $linked->first();
+    }
+
+    /**
+     * A second Stripe customer turning up on an existing account.
+     *
+     * This is NOT linked automatically, and the reason is worth stating
+     * plainly because the opposite looks tempting: the only thing tying the
+     * two identities together is an email address, and no email in this
+     * flow is verified. Stripe does not verify customer emails - WooCommerce
+     * sets them from whatever the buyer typed into the billing field - so
+     * "Stripe's Customer record says coach@example.com" means only that
+     * somebody typed that address, exactly like receipt_email does. Linking
+     * on it would let anyone attach their payment to anyone else's account
+     * by typing their address at checkout.
+     *
+     * So it stays a conflict, and a Super Admin links it after review with
+     * `php artisan subscriptions:link-stripe-customer`. Once linked, every
+     * later payment on that customer resolves to the right account on its
+     * own (see findByCustomerId) - so the review happens once per customer,
+     * not once per renewal, and no duplicate account is ever created.
+     *
+     * @throws ProvisioningConflictException always.
+     */
+    private function linkAdditionalCustomerOrReject(User $user, array $identity): void
+    {
+        Log::warning('WordPress provisioning: a second Stripe customer appeared for an existing account; needs review.', [
+            'email' => $identity['email'],
+            'existing_user_id' => $user->id,
+            'existing_external_customer_id' => $user->external_customer_id,
+            'incoming_external_customer_id' => $identity['external_customer_id'],
+            'incoming_payment_reference' => $identity['external_payment_reference'] ?? null,
+            'identity_verified_via' => $identity['identity_verified_via'] ?? null,
+        ]);
+
+        throw new ProvisioningConflictException(
+            'This email is already linked to a different Stripe customer. If this is the same person buying again, a Super Admin can link the two after review. Manual review required.'
+        );
     }
 
     private function assertNoRoleConflict(User $user, array $identity): void

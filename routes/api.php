@@ -372,7 +372,12 @@ Route::post('/integrations/wordpress/subscription', [WordPressSubscriptionSyncCo
 Route::post('/integrations/stripe/webhook', [StripeWebhookController::class, 'handle'])
     ->middleware('throttle:120,1');
 Route::post('/login', [AuthController::class, 'login']);
-Route::get('/approve-user/{id}', [AuthController::class, 'approveUser'])->middleware(['auth:sanctum', 'permission:pending_user.approve']);
+// role:super_admin, not permission:pending_user.approve. UserTypeRolesSeeder
+// grants head_coach every permission in the system, so a permission check is
+// no boundary at all against a coach - and approving a pending signup is a
+// platform action, not a coaching one. Head Coach subordinate management runs
+// through add-qb / AssistantCoachController and is unaffected.
+Route::get('/approve-user/{id}', [AuthController::class, 'approveUser'])->middleware(['auth:sanctum', 'role:super_admin']);
 Route::post('/verify-code', [AuthController::class, 'verifyCode']);
 Route::post('/forget-password',[AuthController::class,'forgotPassword'])->name('forget.change');
 Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('password.reset');

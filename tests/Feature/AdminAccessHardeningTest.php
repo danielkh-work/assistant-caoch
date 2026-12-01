@@ -295,6 +295,65 @@ class AdminAccessHardeningTest extends TestCase
         $this->getJson('/api/view-profile')->assertStatus(200);
     }
 
+    /** @test */
+    public function a_head_coach_cannot_approve_pending_signups()
+    {
+        // permission:pending_user.approve was no boundary at all here -
+        // UserTypeRolesSeeder grants head_coach every permission, so any
+        // coach could approve an unrelated account and trigger its
+        // verification email.
+        $coach = $this->coach();
+        $coach->givePermissionTo(
+            \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'pending_user.approve', 'guard_name' => 'web'])
+        );
+
+        Sanctum::actingAs($coach->fresh());
+
+        $this->getJson('/api/approve-user/1')->assertStatus(403);
+    }
+
+    /** @test */
+    public function a_super_admin_can_still_reach_the_approval_endpoint()
+    {
+        $admin = User::create([
+            'name' => 'Platform Admin',
+            'email' => 'approver@admin.test',
+            'password' => Hash::make(Str::random(40)),
+            'status' => 'approved',
+        ]);
+        $admin->assignRole('super_admin');
+
+        Sanctum::actingAs($admin);
+
+        // 404 for a pending user that does not exist - past authorization,
+        // which is the point. Anything but 403.
+        $this->getJson('/api/approve-user/999999')->assertStatus(404);
+    }
+
+    /** @test */
+    public function head_coach_subordinate_management_is_untouched()
+    {
+        // The fix must not catch the legitimate coaching feature on its way
+        // past: a Head Coach still creates their own subordinate accounts.
+        // (AuthController::addQB has no route at all - dead code - so the
+        // real path is AssistantCoachController.)
+        $coach = $this->coach();
+        $coach->givePermissionTo(
+            \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'assistant_coach.manage', 'guard_name' => 'web'])
+        );
+        Sanctum::actingAs($coach->fresh());
+
+        $response = $this->postJson('/api/assistant-coaches', [
+            'name' => 'New Assistant',
+            'email' => 'newassistant@example.com',
+            'password' => 'SubordinatePass123',
+            'role' => 'assistant_coach',
+        ]);
+
+        $this->assertContains($response->status(), [200, 201], 'A Head Coach must still be able to add a subordinate.');
+        $this->assertDatabaseHas('users', ['email' => 'newassistant@example.com', 'role' => 'assistant_coach']);
+    }
+
     // ---------------------------------------------------------------
     // Development leftovers
     // ---------------------------------------------------------------
