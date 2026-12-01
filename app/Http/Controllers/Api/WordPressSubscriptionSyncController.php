@@ -194,6 +194,10 @@ class WordPressSubscriptionSyncController extends Controller
             return new BaseResponse(422, 422, 'The email does not match the Stripe customer on file.');
         }
 
+        $validated['identity_verified_via'] = $customer->email
+            ? \App\Models\UserStripeCustomer::VERIFIED_VIA_STRIPE_CUSTOMER
+            : \App\Models\UserStripeCustomer::VERIFIED_VIA_MANUAL;
+
         $snapshot = $this->resolver->resolve($subscription);
 
         try {
@@ -259,6 +263,13 @@ class WordPressSubscriptionSyncController extends Controller
         // Customer was attached to this payment); otherwise fall back to the
         // payment's own receipt_email/billing details - WooCommerce Stripe
         // Gateway does not guarantee a saved Customer for every order.
+        // How strongly this buyer's identity is established decides whether
+        // a SECOND Stripe customer may be attached to an existing account
+        // further down - see WordPressUserProvisioningService::
+        // linkAdditionalCustomerOrReject(). A Customer record Stripe holds
+        // is proof; a receipt_email the payer typed at checkout is not.
+        $validated['identity_verified_via'] = \App\Models\UserStripeCustomer::VERIFIED_VIA_MANUAL;
+
         if ($verifiedPayment['customer_id']) {
             try {
                 $customer = $this->stripe->retrieveCustomer($verifiedPayment['customer_id']);
@@ -268,6 +279,12 @@ class WordPressSubscriptionSyncController extends Controller
 
             if ($customer->email && strcasecmp($customer->email, $validated['email']) !== 0) {
                 return new BaseResponse(422, 422, 'The email does not match the Stripe customer on file.');
+            }
+
+            // Only when Stripe's own Customer actually carries an email we
+            // matched. A Customer with no email on file proves nothing.
+            if ($customer->email) {
+                $validated['identity_verified_via'] = \App\Models\UserStripeCustomer::VERIFIED_VIA_STRIPE_CUSTOMER;
             }
         } elseif ($verifiedPayment['payer_email'] && strcasecmp($verifiedPayment['payer_email'], $validated['email']) !== 0) {
             return new BaseResponse(422, 422, 'The email does not match the payment on file.');
