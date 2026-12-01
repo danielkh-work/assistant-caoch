@@ -53,6 +53,16 @@ class StripeService
     /**
      * @throws SignatureVerificationException when the signature is invalid
      */
+    /**
+     * Re-read a dispute from Stripe, for reconciliation.
+     *
+     * @throws \Stripe\Exception\ApiErrorException
+     */
+    public function retrieveDispute(string $disputeId): \Stripe\Dispute
+    {
+        return $this->client->disputes->retrieve($disputeId, []);
+    }
+
     public function constructWebhookEvent(string $payload, string $sigHeader): Event
     {
         return Webhook::constructEvent(

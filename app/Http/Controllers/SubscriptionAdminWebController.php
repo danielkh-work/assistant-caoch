@@ -51,10 +51,16 @@ class SubscriptionAdminWebController extends Controller
 
         $subordinates = User::where('head_coach_id', $headCoach->id)->get();
 
+        // Chargebacks against this coach's payments, newest first, so
+        // support can see at a glance why access stopped.
+        $disputes = \App\Models\PaymentDispute::where('user_id', $headCoach->id)
+            ->orderByDesc('id')
+            ->get();
+
         $isEligible = $eligibility->isEligible($headCoach);
         $reason = $this->eligibilityReason($headCoach, $subscriptions, $isEligible);
 
-        return view('admin.subscriptions.show', compact('headCoach', 'subscriptions', 'subordinates', 'isEligible', 'reason'));
+        return view('admin.subscriptions.show', compact('headCoach', 'subscriptions', 'subordinates', 'disputes', 'isEligible', 'reason'));
     }
 
     public function toggleOverride(Request $request, int $id)

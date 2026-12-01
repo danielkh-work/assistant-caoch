@@ -70,6 +70,58 @@
                         </div>
                     </div>
 
+                    <div class="card mb-4">
+                        <div class="card-header"><strong>Chargebacks / disputes</strong></div>
+                        <div class="card-body p-0">
+                            @if ($disputes->isEmpty())
+                                <p class="text-muted mb-0 p-3">No disputes recorded against this account.</p>
+                            @else
+                                <table class="table table-sm table-striped mb-0">
+                                    <thead>
+                                        <tr>
+                                            <th>Opened</th>
+                                            <th>Payment</th>
+                                            <th>Status</th>
+                                            <th>Reason</th>
+                                            <th>Amount</th>
+                                            <th>Funds</th>
+                                            <th>Closed</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach ($disputes as $dispute)
+                                            <tr>
+                                                <td>{{ optional($dispute->opened_at)->format('Y-m-d H:i') ?? '—' }}</td>
+                                                <td><code>{{ $dispute->external_payment_reference }}</code></td>
+                                                <td>
+                                                    @php
+                                                        $badge = $dispute->isWon()
+                                                            ? 'badge-success'
+                                                            : ($dispute->isBlocking() ? 'badge-danger' : 'badge-secondary');
+                                                    @endphp
+                                                    <span class="badge {{ $badge }}">{{ str_replace('_', ' ', $dispute->status) }}</span>
+                                                    @if ($dispute->isBlocking())
+                                                        <br /><small class="text-muted">access suspended</small>
+                                                    @endif
+                                                </td>
+                                                <td>{{ $dispute->reason ? str_replace('_', ' ', $dispute->reason) : '—' }}</td>
+                                                <td>@if ($dispute->amount){{ strtoupper($dispute->currency) }} {{ number_format($dispute->amount / 100, 2) }}@else—@endif</td>
+                                                <td>
+                                                    @if ($dispute->funds_reinstated_at)
+                                                        reinstated {{ $dispute->funds_reinstated_at->format('Y-m-d') }}
+                                                    @elseif ($dispute->funds_withdrawn_at)
+                                                        withdrawn {{ $dispute->funds_withdrawn_at->format('Y-m-d') }}
+                                                    @else—@endif
+                                                </td>
+                                                <td>{{ optional($dispute->closed_at)->format('Y-m-d H:i') ?? 'open' }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            @endif
+                        </div>
+                    </div>
+
                     <div class="card">
                         <div class="card-header"><strong>Subordinate accounts ({{ $subordinates->count() }})</strong></div>
                         <div class="card-body p-0">
