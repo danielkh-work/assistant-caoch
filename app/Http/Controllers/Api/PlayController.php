@@ -660,6 +660,40 @@ class PlayController extends Controller
                 }
             }
 
+            // Group re-assignment. Mirrors store(), with one deliberate
+            // difference: sync() runs unconditionally (even for an empty
+            // selection) so a coach editing a play can REMOVE every group,
+            // not just add or swap one. store() only syncs a non-empty list
+            // because a brand-new play has nothing to detach.
+            //
+            // 'groups' is only applied when the request actually carries the
+            // key, so an older client (or any caller) that doesn't send the
+            // field leaves the play's existing groups untouched rather than
+            // silently wiping them.
+            if ($request->has('groups')) {
+                $groups = $request->input('groups', []);
+                if (! is_array($groups)) {
+                    $groups = [];
+                }
+                $groups = array_values(array_filter($groups, fn ($g) => ! is_null($g) && $g !== ''));
+
+                if (! empty($groups) && $playerCount) {
+                    // Same player-count guard as store(): the dropdown only
+                    // offers groups built for this league's own count, so a
+                    // tampered request can't attach a mismatched group here.
+                    $mismatched = \App\Models\TeamGroup::whereIn('id', $groups)
+                        ->where('group_level', '!=', $playerCount)
+                        ->pluck('group_name');
+                    if ($mismatched->isNotEmpty()) {
+                        throw ValidationException::withMessages([
+                            'groups' => ["This league plays {$playerCount}-a-side - " . $mismatched->implode(', ') . " isn't built for that."],
+                        ]);
+                    }
+                }
+
+                $target->teamGroups()->sync($groups);
+            }
+
             DB::commit();
             return new BaseResponse(STATUS_CODE_OK, STATUS_CODE_OK, "Play updated successfully", $target);
         } catch (ValidationException $e) {
@@ -721,7 +755,7 @@ class PlayController extends Controller
     }
     public function editPlay($id)
     {
-        $play = Play::with(['offensivePositions','deffensivePositions'])->find($id);
+        $play = Play::with(['offensivePositions','deffensivePositions','teamGroups'])->find($id);
         if ($play)
         return new BaseResponse(STATUS_CODE_OK, STATUS_CODE_OK, "Play List", $play);
 
