@@ -228,6 +228,155 @@ class PlayControllerTest extends TestCase
         ]);
     }
 
+    public function test_update_play_syncs_group_assignment()
+    {
+        if (! Schema::hasTable('team_groups') || ! Schema::hasTable('team_group_play')) {
+            $this->markTestSkipped('Backend schema issue: team_groups / team_group_play not found');
+        }
+
+        $this->auth();
+
+        $team = \App\Models\LeagueTeam::forceCreate([
+            'team_name' => 'Groups Team',
+            'league_id' => $this->league->id,
+            'is_practice' => 0,
+            'type' => 1,
+        ]);
+
+        $makeGroup = fn (string $name) => \App\Models\TeamGroup::forceCreate([
+            'team_id' => $team->id,
+            'league_id' => $this->league->id,
+            'group_name' => $name,
+            'type' => 'offense',
+            'group_level' => 11,
+            'status' => 'active',
+        ]);
+
+        $groupA = $makeGroup('Alpha');
+        $groupB = $makeGroup('Bravo');
+
+        $play = new Play();
+        $play->play_name = 'Group Sync Play';
+        $play->league_id = $this->league->id;
+        $play->play_type = 1;
+        $play->zone_selection = 1;
+        $play->min_expected_yard = '0';
+        $play->max_expected_yard = '0';
+        $play->pre_snap_motion = 1;
+        $play->play_action_fake = 1;
+        $play->possession = 'offensive';
+        $play->video_path = '';
+        $play->hmark_left = 'uploads/public/left.png';
+        $play->hmark_center = 'uploads/public/center.png';
+        $play->hmark_right = 'uploads/public/right.png';
+        $play->save();
+
+        // Starts with group A attached.
+        $play->teamGroups()->sync([$groupA->id]);
+
+        $basePayload = [
+            'play_name' => 'Group Sync Play',
+            'league_id' => $this->league->id,
+            'play_type' => 1,
+            'playType' => 'run',
+            'zone_selection' => 1,
+            'min_expected_yard' => '0',
+            'max_expected_yard' => '0',
+            'target_offensive' => 1,
+            'opposing_defensive' => 1,
+            'pre_snap_motion' => 1,
+            'play_action_fake' => 1,
+            'possession' => 'offensive',
+        ];
+
+        // 1) Editing to group B replaces A, it isn't added alongside it.
+        $this->postJson('/api/update-play/' . $play->id, $basePayload + [
+            'groups' => [$groupB->id],
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('team_group_play', [
+            'play_id' => $play->id,
+            'team_group_id' => $groupB->id,
+        ]);
+        $this->assertDatabaseMissing('team_group_play', [
+            'play_id' => $play->id,
+            'team_group_id' => $groupA->id,
+        ]);
+
+        // 2) An empty selection detaches every group (coach cleared them).
+        $this->postJson('/api/update-play/' . $play->id, $basePayload + [
+            'groups' => [''],
+        ])->assertStatus(200);
+
+        $this->assertDatabaseMissing('team_group_play', [
+            'play_id' => $play->id,
+        ]);
+    }
+
+    public function test_update_play_without_groups_key_leaves_groups_untouched()
+    {
+        if (! Schema::hasTable('team_groups') || ! Schema::hasTable('team_group_play')) {
+            $this->markTestSkipped('Backend schema issue: team_groups / team_group_play not found');
+        }
+
+        $this->auth();
+
+        $team = \App\Models\LeagueTeam::forceCreate([
+            'team_name' => 'Groups Team 2',
+            'league_id' => $this->league->id,
+            'is_practice' => 0,
+            'type' => 1,
+        ]);
+
+        $group = \App\Models\TeamGroup::forceCreate([
+            'team_id' => $team->id,
+            'league_id' => $this->league->id,
+            'group_name' => 'Keep Me',
+            'type' => 'offense',
+            'group_level' => 11,
+            'status' => 'active',
+        ]);
+
+        $play = new Play();
+        $play->play_name = 'Keep Groups Play';
+        $play->league_id = $this->league->id;
+        $play->play_type = 1;
+        $play->zone_selection = 1;
+        $play->min_expected_yard = '0';
+        $play->max_expected_yard = '0';
+        $play->pre_snap_motion = 1;
+        $play->play_action_fake = 1;
+        $play->possession = 'offensive';
+        $play->video_path = '';
+        $play->hmark_left = 'uploads/public/left.png';
+        $play->hmark_center = 'uploads/public/center.png';
+        $play->hmark_right = 'uploads/public/right.png';
+        $play->save();
+
+        $play->teamGroups()->sync([$group->id]);
+
+        // No 'groups' key at all -> existing assignment must survive.
+        $this->postJson('/api/update-play/' . $play->id, [
+            'play_name' => 'Keep Groups Play',
+            'league_id' => $this->league->id,
+            'play_type' => 1,
+            'playType' => 'run',
+            'zone_selection' => 1,
+            'min_expected_yard' => '0',
+            'max_expected_yard' => '0',
+            'target_offensive' => 1,
+            'opposing_defensive' => 1,
+            'pre_snap_motion' => 1,
+            'play_action_fake' => 1,
+            'possession' => 'offensive',
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('team_group_play', [
+            'play_id' => $play->id,
+            'team_group_id' => $group->id,
+        ]);
+    }
+
     public function test_can_get_play_list()
     {
         $this->auth();
