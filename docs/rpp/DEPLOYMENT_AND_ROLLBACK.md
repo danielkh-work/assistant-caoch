@@ -108,16 +108,25 @@ php artisan migrate:status | grep system_settings
 Expected: `... Ran`. If it shows `Pending`, run `php artisan migrate --force`. If the
 table is missing at runtime, `RppFeature::enabled()` throws and RPP screens break.
 
-**Also required:** the `super_admin` role must exist, or nobody can reach the admin
-toggle.
+**No seeder is required, and none should be run.**
 
-```bash
-php artisan db:seed --class=SuperAdminRoleSeeder --force
-```
+An earlier version of this document asked for `SuperAdminRoleSeeder`. That was wrong
+and it is what made the RPP settings page return 403 on staging. The page is gated by
+the administration panel's own `admin.panel` middleware, which resolves to
+`User::canAccessAdminPanel()`:
 
-The seeder uses `firstOrCreate` throughout and is safe to re-run. It creates the role
-only — **it does not grant it to anyone**. Grant it to the intended account
-separately.
+- the platform-level `super_admin` Spatie role, **or**
+- an address listed in `config('admin_panel.emails')` (`ADMIN_PANEL_EMAILS`,
+  default `human@admin.com`).
+
+The second arm is what the live panel runs on. Any account that can already open the
+administration panel can open Feature Settings; no new role, permission or account is
+needed.
+
+> Access cannot be decided from `users.role`: that column is an enum of coaching
+> types with no administrator value, defaulting to `head_coach`. Nor from
+> permissions: `head_coach` is seeded with Spatie's `'*'` wildcard, so a
+> `permission:` gate passes every coach.
 
 ---
 
@@ -151,9 +160,8 @@ git fetch origin && git checkout v3 && git pull origin v3
 # 4. dependencies (composer.json is unchanged, but run it for a clean autoload)
 composer install --no-dev --optimize-autoloader
 
-# 5. verify the dependency migration, then seed the role
+# 5. verify the dependency migration (no seeder is needed)
 php artisan migrate:status | grep system_settings
-php artisan db:seed --class=SuperAdminRoleSeeder --force
 
 # 6. clear and rebuild caches  (routes/api.php and routes/web.php changed —
 #    route:clear is NOT optional)
@@ -207,9 +215,9 @@ Run in order. Stop at the first failure and roll back.
 |---|---|---|
 | 1 | `php artisan route:list \| grep -E 'feature-flags\|admin/features'` | 4 routes listed. **Note:** `route:list` boots every service provider and throws `Stripe\Exception\InvalidArgumentException: $config must be a string or an array` if the Stripe key is unset. That is pre-existing and unrelated to this release — but if it fires, skip to check 2, which proves registration just as well. |
 | 2 | `GET /api/feature-flags` as any signed-in user | `200`, `rpp_feature_enabled: false` |
-| 3 | `GET /api/admin/features` as a **non**-super-admin | `403` (**not** 500 — this is the `Handler` fix) |
-| 4 | `GET /api/admin/features` as a super admin | `200` |
-| 5 | Open `/admin/features` as a super admin | Page renders, toggle shows **off** |
+| 3 | `GET /api/admin/features` as a coach | `403` (**not** 500 — this is the `Handler` fix) |
+| 4 | `GET /api/admin/features` as the panel administrator | `200` |
+| 5 | Open `/admin/features` as the panel administrator | Page renders, toggle shows **off**, and a **Feature Settings** item appears in the sidebar |
 | 6 | Open League Settings as a coach | RPP option disabled, "Coming Soon" shown |
 | 7 | `GET /api/leagues/{id}/get-suggested-plays` for a league you do **not** own | `403` |
 | 8 | `GET /api/team-groups?team_id={id}` for a team you do **not** own | `403` |

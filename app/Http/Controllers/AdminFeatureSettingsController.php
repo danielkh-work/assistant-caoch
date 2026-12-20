@@ -11,8 +11,14 @@ use Illuminate\Http\Request;
  *
  * Separate from SubscriptionAdminWebController because RPP has nothing to do
  * with billing, but deliberately built on the same pieces: the SystemSetting
- * key/value store, the role:super_admin gate in routes/web.php, and the same
- * blade layout. No second settings mechanism.
+ * key/value store, the panel's own admin.panel gate in routes/web.php, and the
+ * same blade layout. No second settings mechanism.
+ *
+ * Authorisation is EnsureAdminPanelAccess -> User::canAccessAdminPanel(): the
+ * super_admin Spatie role, or an address in config('admin_panel.emails'). It is
+ * deliberately NOT role:super_admin, which refuses everyone on an environment
+ * where SuperAdminRoleSeeder has not run, and deliberately not a permission
+ * check, which head_coach's '*' wildcard would satisfy.
  */
 class AdminFeatureSettingsController extends Controller
 {

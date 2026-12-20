@@ -142,8 +142,21 @@ Route::middleware(['auth:sanctum', 'ensure.active', 'role:super_admin'])->group(
     Route::patch('/admin/subscriptions/head-coaches/{id}/override', [SubscriptionAdminController::class, 'updateOverride']);
     Route::get('/admin/subscriptions/settings', [SubscriptionAdminController::class, 'getSettings']);
     Route::put('/admin/subscriptions/settings', [SubscriptionAdminController::class, 'updateSettings']);
+});
 
-    // Only a Super Admin may switch RPP on or off for the whole product.
+// Switching RPP on or off for the whole product is an administrator action,
+// so it uses the same gate the administration panel itself uses:
+// EnsureAdminPanelAccess -> User::canAccessAdminPanel(), which allows the
+// super_admin Spatie role OR an address listed in config('admin_panel.emails').
+//
+// Not role:super_admin, which is what this block used to sit inside. That role
+// is created by SuperAdminRoleSeeder and does not exist on an environment
+// where the seeder has not run, so the check refuses everyone, the real
+// administrator included. Not a permission check either: head_coach is seeded
+// with Spatie's '*' wildcard and would satisfy any permission. admin.panel is
+// the only one of the three that both admits the real administrator and
+// refuses a coach.
+Route::middleware(['auth:sanctum', 'ensure.active', 'admin.panel'])->group(function () {
     Route::get('/admin/features', [\App\Http\Controllers\Api\FeatureFlagController::class, 'adminGet']);
     Route::put('/admin/features', [\App\Http\Controllers\Api\FeatureFlagController::class, 'adminUpdate']);
 });

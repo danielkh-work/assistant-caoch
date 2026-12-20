@@ -70,15 +70,31 @@ If the flag endpoint fails, the composable resolves to `false` — it fails **cl
 
 ### Admin UI
 
-- `GET|PUT /admin/features` (web, Blade) — `role:super_admin`
-- `GET|PUT /api/admin/features` (API) — `role:super_admin`
+- `GET|PUT /admin/features` (web, Blade) — `auth` + `admin.panel`
+- `GET|PUT /api/admin/features` (API) — `auth:sanctum` + `ensure.active` + `admin.panel`
 - `GET /api/feature-flags` — any signed-in user, read-only
 
-> **Note on authorization:** this app's `head_coach` role holds Spatie's `'*'`
-> wildcard permission. A `permission:` middleware check therefore passes for *every*
-> coach. Only **role** checks and explicit ownership checks actually restrict
-> anything. Every guard added in this work is a role or ownership check for that
-> reason.
+A **Feature Settings** item appears in the admin sidebar for anyone the panel already
+admits.
+
+> **How an administrator is actually authorized here.** `admin.panel` is
+> `EnsureAdminPanelAccess`, which calls `User::canAccessAdminPanel()`: the
+> platform-level `super_admin` Spatie role, **or** an address listed in
+> `config('admin_panel.emails')` (`ADMIN_PANEL_EMAILS`, default `human@admin.com`).
+> The second arm is what the live panel runs on.
+>
+> This was got wrong first time. The page was gated on `role:super_admin`, copying
+> the subscription screens. `super_admin` is created by `SuperAdminRoleSeeder`, which
+> had never run on staging, so the role did not exist and the check refused
+> **everyone, the real administrator included** — a 403 on a page that should have
+> opened. The fix is to use the gate the rest of the panel already uses, not to seed
+> a role.
+>
+> **Why not a permission check:** `head_coach` holds Spatie's `'*'` wildcard
+> permission, so a `permission:` middleware check passes for *every* coach.
+> **Why not `users.role`:** that column is an enum of coaching types with no
+> administrator value, defaulting to `head_coach`. Every guard in this work is
+> therefore either `admin.panel` or an explicit ownership check.
 
 ---
 

@@ -11,10 +11,14 @@ use Illuminate\Http\Request;
 /**
  * Lets the dashboard ask what is switched on before it draws controls for it.
  *
- * Read is open to any signed-in user; writing is Super Admin only and lives in
- * the role:super_admin group in routes/api.php. A permission gate would not do
- * here: head_coach carries Spatie's '*' wildcard, which satisfies any
- * permission check, so only a role check actually holds.
+ * Read is open to any signed-in user; writing is administrators only and lives
+ * in the admin.panel group in routes/api.php - the same gate the Blade
+ * administration panel uses (the super_admin role, or an address in
+ * config('admin_panel.emails')).
+ *
+ * A permission gate would not do here: head_coach carries Spatie's '*'
+ * wildcard, which satisfies any permission check. Nor would role:super_admin
+ * on its own, which refuses everyone wherever that role has not been seeded.
  */
 class FeatureFlagController extends Controller
 {

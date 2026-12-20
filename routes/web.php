@@ -143,10 +143,25 @@ Route::middleware(['auth', 'admin.panel'])->group(function () {
         Route::post('admin/subscriptions/{id}/override', 'toggleOverride')->name('admin.subscriptions.override');
     });
 
-    // Global feature flags. Same super_admin gate as the block above: turning
-    // RPP on exposes scoring across every league at once, which is not a
-    // Head Coach's decision to make.
-    Route::middleware(['role:super_admin'])->controller(AdminFeatureSettingsController::class)->group(function () {
+    // Global feature flags. Gated by this group's own `admin.panel`
+    // middleware and nothing further.
+    //
+    // It used to carry role:super_admin as well, copying the block above.
+    // That was wrong: super_admin is an aspirational role created by
+    // SuperAdminRoleSeeder, and on an environment where that seeder has not
+    // run the role does not exist, so the check refuses everyone - including
+    // the real administrator. The mechanism that actually authorises an
+    // administrator here is EnsureAdminPanelAccess -> User::canAccessAdminPanel(),
+    // which allows the super_admin role OR an address in
+    // config('admin_panel.emails'). The second arm is what the live panel
+    // runs on.
+    //
+    // admin.panel is strong enough on its own: it is neither a role check on
+    // users.role (an enum of coaching types with no administrator value) nor
+    // a permission check (head_coach holds Spatie's '*' wildcard, which
+    // satisfies any permission). A coach has neither the role nor an
+    // allow-listed address, so a coach is refused.
+    Route::controller(AdminFeatureSettingsController::class)->group(function () {
         Route::get('admin/features', 'edit')->name('admin.features.settings.edit');
         Route::put('admin/features', 'update')->name('admin.features.settings.update');
     });
