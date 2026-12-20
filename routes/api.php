@@ -119,6 +119,12 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::middleware(['auth:sanctum', 'ensure.active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::post('change-password',[AuthController::class,'changePassword'])->name('password.change');
+
+    // Read-only, and deliberately not behind ensure.subscribed: the dashboard
+    // asks for these before it decides what controls to draw, including on
+    // screens a lapsed account can still reach.
+    Route::get('/feature-flags', [\App\Http\Controllers\Api\FeatureFlagController::class, 'index']);
+    Route::get('/leagues/{leagueId}/rpp-mode', [\App\Http\Controllers\Api\FeatureFlagController::class, 'leagueRppMode']);
 });
 
 // Super Admin subscription-override/settings management. Deliberately not
@@ -136,6 +142,10 @@ Route::middleware(['auth:sanctum', 'ensure.active', 'role:super_admin'])->group(
     Route::patch('/admin/subscriptions/head-coaches/{id}/override', [SubscriptionAdminController::class, 'updateOverride']);
     Route::get('/admin/subscriptions/settings', [SubscriptionAdminController::class, 'getSettings']);
     Route::put('/admin/subscriptions/settings', [SubscriptionAdminController::class, 'updateSettings']);
+
+    // Only a Super Admin may switch RPP on or off for the whole product.
+    Route::get('/admin/features', [\App\Http\Controllers\Api\FeatureFlagController::class, 'adminGet']);
+    Route::put('/admin/features', [\App\Http\Controllers\Api\FeatureFlagController::class, 'adminUpdate']);
 });
 
 Route::middleware(['auth:sanctum', 'ensure.active', 'ensure.subscribed'])->group(function () {

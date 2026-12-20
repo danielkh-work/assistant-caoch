@@ -30,6 +30,23 @@ class Handler extends ExceptionHandler
     {
         $this->renderable(function (Throwable $e, $request) {
             if ($request->is("api/*")) {
+                // abort(403) and friends raise a Symfony HttpException, which
+                // is not in the table below and so fell through to `default`:
+                // every abort(403) in this application was reaching API
+                // clients as a 500 "Internal Server Error". Honour the status
+                // the caller actually asked for.
+                if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface
+                    && ! $e instanceof \Illuminate\Http\Exceptions\HttpResponseException) {
+                    $status = $e->getStatusCode();
+
+                    if (!app()->runningUnitTests()) {
+                        DB::rollback();
+                    }
+
+                    return (new BaseResponse($status, $status, $e->getMessage() ?: 'Request refused', []))
+                        ->toResponse($request);
+                }
+
                 $httpCode = $statusCode = match (class_basename($e)) {
                     "NotFoundHttpException" => 404,
                     "MethodNotAllowedHttpException" => 405,

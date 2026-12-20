@@ -9,6 +9,7 @@ use App\Http\Controllers\RoleController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\UserPermissionController;
 use App\Http\Controllers\SubscriptionAdminWebController;
+use App\Http\Controllers\AdminFeatureSettingsController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -140,6 +141,14 @@ Route::middleware(['auth', 'admin.panel'])->group(function () {
         Route::put('admin/subscriptions/settings', 'updateSettings')->name('admin.subscriptions.settings.update');
         Route::get('admin/subscriptions/{id}', 'show')->name('admin.subscriptions.show');
         Route::post('admin/subscriptions/{id}/override', 'toggleOverride')->name('admin.subscriptions.override');
+    });
+
+    // Global feature flags. Same super_admin gate as the block above: turning
+    // RPP on exposes scoring across every league at once, which is not a
+    // Head Coach's decision to make.
+    Route::middleware(['role:super_admin'])->controller(AdminFeatureSettingsController::class)->group(function () {
+        Route::get('admin/features', 'edit')->name('admin.features.settings.edit');
+        Route::put('admin/features', 'update')->name('admin.features.settings.update');
     });
 
 });

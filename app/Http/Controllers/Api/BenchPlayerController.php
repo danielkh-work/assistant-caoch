@@ -185,7 +185,11 @@ public function index(Request $request, $gameId, $teamId)
                 $weight = $benchPlayer->player->weight;
                 $height = $benchPlayer->player->height;
                 $dob = $benchPlayer->player->player->dob;
-                $rpp = ($benchPlayer->rpp == 0) ? ($benchPlayer->player?->rpp ?? 0) : $benchPlayer->rpp;
+                // Same resolution the scoring engine uses. These two used to
+                // disagree: this screen inherited the roster player's rating
+                // while PlayRppScoreCalculator read the raw bench column, so
+                // the coach saw a number the engine scored as nothing.
+                $rpp = \App\Services\RppFeature::effectivePlayerRpp($benchPlayer) ?? 0;
             }
 
 
@@ -288,7 +292,11 @@ public function index(Request $request, $gameId, $teamId)
                 $weight = $benchPlayer->player->weight ?? null;
                 $height = $benchPlayer->player->height ?? null;
                 $dob = $benchPlayer->player->player->dob ?? null;
-                $rpp = ($benchPlayer->rpp == 0) ? ($benchPlayer->player?->rpp ?? 0) : $benchPlayer->rpp;
+                // Same resolution the scoring engine uses. These two used to
+                // disagree: this screen inherited the roster player's rating
+                // while PlayRppScoreCalculator read the raw bench column, so
+                // the coach saw a number the engine scored as nothing.
+                $rpp = \App\Services\RppFeature::effectivePlayerRpp($benchPlayer) ?? 0;
             }
 
             return [

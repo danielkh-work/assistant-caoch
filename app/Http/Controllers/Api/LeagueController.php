@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Responses\BaseResponse;
 use App\Models\LeagueTeam;
+use App\Services\RppFeature;
 use App\Support\LeagueOwnership;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +60,17 @@ class LeagueController extends Controller
             'team_name.*.name' => ['required_with:team_name', 'string', 'max:255'],
             'team_name.*.id' => ['sometimes', 'nullable', 'integer', 'exists:league_teams,id'],
         ]);
+
+        // The Super Admin flag beats anything a client sends. Without this the
+        // "Coming Soon" state is cosmetic: a hand-rolled PUT could still put a
+        // league into RPP mode while the feature is meant to be unavailable.
+        if (array_key_exists('rpp_configuration', $validated)
+            && $validated['rpp_configuration'] === RppFeature::MODE_WITH
+            && ! RppFeature::enabled()) {
+            throw ValidationException::withMessages([
+                'rpp_configuration' => ['RPP is not available. Ask a Super Admin to enable it before switching a league to RPP.'],
+            ]);
+        }
 
         $leagueFields = collect($validated)->only(self::UPDATABLE_FIELDS);
         $hasTeamUpdates = array_key_exists('team_name', $validated);

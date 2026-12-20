@@ -271,7 +271,10 @@ class MatchPlaysController extends Controller
         int $perPage,
         callable $transform
     ): JsonResponse {
-        if ($isOffensive) {
+        // Same gate as SuggestionController: with RPP switched off this must
+        // not keep scoring in the background and handing the Scoreboard an
+        // RPP-derived order.
+        if ($isOffensive && \App\Services\RppFeature::activeForMatch($matchId)) {
             [$offenseByPosition, $defenseByPosition] = $this->rppCalculator->buildBenchPlayersByPosition($matchId, false);
 
             $plays = $plays->map(function ($play) use ($offenseByPosition, $defenseByPosition) {
