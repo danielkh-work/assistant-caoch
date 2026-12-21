@@ -19,6 +19,8 @@ class TeamGroupControllerTest extends TestCase
 {
     protected int $teamId;
 
+    protected int $leagueId;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -45,15 +47,26 @@ class TeamGroupControllerTest extends TestCase
         Sanctum::actingAs($user);
         $this->actingAs($user, 'api');
 
-        // Create a real team so FK constraints are satisfied
+        // The team must sit in a league this coach owns. It used to point at a
+        // hardcoded league_id of 1, which belongs to nobody in particular -
+        // fine while these endpoints had no ownership check, misleading now
+        // that they do.
         DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        $leagueId = DB::table('leagues')->insertGetId([
+            'sport_id'        => 1,
+            'league_rule_id'  => DB::table('league_rules')->value('id') ?? 1,
+            'title'           => 'Team Group Test League',
+            'number_of_team'  => 2,
+            'user_id'         => $user->id,
+        ]);
         $team = LeagueTeam::forceCreate([
             'team_name'   => 'Test Team',
-            'league_id'   => 1,
+            'league_id'   => $leagueId,
             'is_practice' => 0,
         ]);
         DB::statement('SET FOREIGN_KEY_CHECKS=1');
         $this->teamId = $team->id;
+        $this->leagueId = $leagueId;
     }
 
     private function makeTeamGroup(array $overrides = []): TeamGroup
@@ -177,7 +190,7 @@ class TeamGroupControllerTest extends TestCase
         $response = $this->postJson('/api/games/42/import-team-groups', [
             'group_ids'   => [$tg1->id, $tg2->id],
             'team_id'     => $this->teamId,
-            'league_id'   => 1,
+            'league_id'   => $this->leagueId,
             'is_practice' => false,
         ]);
 
@@ -278,7 +291,7 @@ class TeamGroupControllerTest extends TestCase
         DB::statement('SET FOREIGN_KEY_CHECKS=0');
         $practiceTeam = LeagueTeam::forceCreate([
             'team_name'   => 'Practice Squad',
-            'league_id'   => 1,
+            'league_id'   => $this->leagueId,
             'type'        => 1,
             'is_practice' => 1,
         ]);

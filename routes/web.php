@@ -9,6 +9,7 @@ use App\Http\Controllers\RoleController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\UserPermissionController;
 use App\Http\Controllers\SubscriptionAdminWebController;
+use App\Http\Controllers\AdminFeatureSettingsController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -128,18 +129,54 @@ Route::middleware(['auth', 'admin.panel'])->group(function () {
         Route::put('users/{user}/permissions', 'update')->name('users.permissions.update');
     });
 
-    // Stricter than the rest of this panel (role_permission.manage, which
-    // head_coach already holds via the '*' wildcard - see RoleController's
-    // own scoping to Role::userType() for why that's safe there but not
-    // here): subscription_access_override is the one thing a Head Coach
-    // must never be able to grant themselves, so this is gated on the
-    // actual super_admin Spatie role instead.
-    Route::middleware(['role:super_admin'])->controller(SubscriptionAdminWebController::class)->group(function () {
+    // subscription_access_override is the one thing a Head Coach must never
+    // be able to grant themselves, so this must be stricter than
+    // permission:role_permission.manage - head_coach already holds that via
+    // the '*' wildcard (see RoleController's own scoping to Role::userType()
+    // for why the wildcard is safe there but not here).
+    //
+    // This group's own `admin.panel` middleware is that boundary, and it is
+    // the whole boundary: EnsureAdminPanelAccess -> canAccessAdminPanel()
+    // admits the super_admin Spatie role or an address in
+    // config('admin_panel.emails'), and a Head Coach is neither. The
+    // allow list cannot be forged either - User::booted() refuses to write
+    // an allow-listed address onto any account that is not already
+    // super_admin.
+    //
+    // It used to carry role:super_admin on top of that. That role is created
+    // by SuperAdminRoleSeeder; where the seeder has not run the role does
+    // not exist, and Spatie's role middleware then refuses everyone, the
+    // platform administrator included. These screens were unreachable on
+    // such an environment.
+    Route::controller(SubscriptionAdminWebController::class)->group(function () {
         Route::get('admin/subscriptions', 'index')->name('admin.subscriptions.index');
         Route::get('admin/subscriptions/settings', 'settingsForm')->name('admin.subscriptions.settings.edit');
         Route::put('admin/subscriptions/settings', 'updateSettings')->name('admin.subscriptions.settings.update');
         Route::get('admin/subscriptions/{id}', 'show')->name('admin.subscriptions.show');
         Route::post('admin/subscriptions/{id}/override', 'toggleOverride')->name('admin.subscriptions.override');
+    });
+
+    // Global feature flags. Gated by this group's own `admin.panel`
+    // middleware and nothing further.
+    //
+    // It used to carry role:super_admin as well, copying the block above.
+    // That was wrong: super_admin is an aspirational role created by
+    // SuperAdminRoleSeeder, and on an environment where that seeder has not
+    // run the role does not exist, so the check refuses everyone - including
+    // the real administrator. The mechanism that actually authorises an
+    // administrator here is EnsureAdminPanelAccess -> User::canAccessAdminPanel(),
+    // which allows the super_admin role OR an address in
+    // config('admin_panel.emails'). The second arm is what the live panel
+    // runs on.
+    //
+    // admin.panel is strong enough on its own: it is neither a role check on
+    // users.role (an enum of coaching types with no administrator value) nor
+    // a permission check (head_coach holds Spatie's '*' wildcard, which
+    // satisfies any permission). A coach has neither the role nor an
+    // allow-listed address, so a coach is refused.
+    Route::controller(AdminFeatureSettingsController::class)->group(function () {
+        Route::get('admin/features', 'edit')->name('admin.features.settings.edit');
+        Route::put('admin/features', 'update')->name('admin.features.settings.update');
     });
 
 });

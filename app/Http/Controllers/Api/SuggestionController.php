@@ -8,6 +8,7 @@ use App\Models\DefensivePlay;
 use App\Models\Play;
 use App\Services\PlayRppScoreCalculator;
 use App\Support\ConfiguredPlaySort;
+use App\Support\LeagueOwnership;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
@@ -28,6 +29,22 @@ class SuggestionController extends Controller
             'distance' => 'nullable|integer|min:1|max:100',
             'sort' => 'nullable|string|max:500',
         ]);
+
+        // The {league} segment carried no weight: every query below scoped on
+        // the league_id in the request body instead, and nothing checked who
+        // owned it. A head coach could read another coach's suggested plays by
+        // naming their league. The permission middleware does not help here -
+        // head_coach holds Spatie's '*' wildcard, so it passes for everyone.
+        //
+        // Same guard the league update endpoint already uses, which resolves
+        // assistant coaches and QBs through their head coach.
+        $leagueModel = LeagueOwnership::leagueForHeadCoach((int) $league);
+        LeagueOwnership::assertLeagueOwnedByHeadCoach($leagueModel);
+
+        // Pin the body parameter to the league we just authorised, so the two
+        // can never drift apart again. The app already sends the same value in
+        // both places.
+        $request->merge(['league_id' => (int) $league]);
 
         $possession = $request->input('possession');
         Log::info(['possession' => $possession]);
@@ -51,10 +68,15 @@ class SuggestionController extends Controller
         $matchId = $request->match_id;
         $isPractice = filter_var($request->is_practice, FILTER_VALIDATE_BOOLEAN);
 
-        [$offenseByPosition, $defenseByPosition] = $this->rppCalculator->buildBenchPlayersByPosition(
-            (int) $matchId,
-            $isPractice
-        );
+        // When RPP is off - globally by the Super Admin flag, or for this
+        // league - suggestions must not quietly rank by an RPP score. Empty
+        // bench collections make every matchup score 0 and leave ordering to
+        // the other sort criteria, which is what "without RPP" means here.
+        $rppActive = \App\Services\RppFeature::activeForLeagueId($leagueId);
+
+        [$offenseByPosition, $defenseByPosition] = $rppActive
+            ? $this->rppCalculator->buildBenchPlayersByPosition((int) $matchId, $isPractice)
+            : [collect(), collect()];
 
         $query = Play::with(['roles', 'playResults', 'offensiveTargets.offensivePosition', 'offensiveTargets.defensivePosition'])
             ->whereHas('configuredLeagues', function ($q) use ($leagueId, $matchId) {

@@ -37,6 +37,37 @@ class PersionalGrouping extends Model
         });
     }
 
+    public const STATUS_ACTIVE = 'active';
+
+    public const STATUS_INACTIVE = 'inactive';
+
+    public const STATUS_DRAFT = 'draft';
+
+    /**
+     * One reading of `status` for every code path.
+     *
+     * These disagreed: the save guard coerced NULL to 'active' and so could
+     * demote and rewrite a row, while the membership filter coerced NULL to ''
+     * and skipped it. The same group was therefore on the roster or off it
+     * depending on which path ran.
+     *
+     * NULL resolves to inactive because that is what the read path has always
+     * done, so this makes the behaviour coaches already see the deterministic
+     * one. Existing NULL rows are deliberately left as they are rather than
+     * rewritten; see the report's data-cleanup item.
+     */
+    public static function normalizeStatus($status): string
+    {
+        $value = strtolower(trim((string) ($status ?? '')));
+
+        return $value === '' ? self::STATUS_INACTIVE : $value;
+    }
+
+    public static function statusIsActive($status): bool
+    {
+        return self::normalizeStatus($status) === self::STATUS_ACTIVE;
+    }
+
     protected $table = 'personal_groupings';
     protected $appends = ['players_data','practice_players_data'];
     protected $fillable = [
@@ -582,8 +613,7 @@ class PersionalGrouping extends Model
      */
     protected function applyActiveStatusGuardOnSave(): void
     {
-        $stored = strtolower((string) ($this->status ?? 'active'));
-        if ($stored !== 'active') {
+        if (! self::statusIsActive($this->status)) {
             return;
         }
 
@@ -606,8 +636,7 @@ class PersionalGrouping extends Model
         bool $isPractice,
         array $rosterFlip
     ): bool {
-        $stored = strtolower((string) ($group->status ?? 'active'));
-        if ($stored === 'draft' || $stored !== 'active') {
+        if (! self::statusIsActive($group->status)) {
             return false;
         }
 
@@ -651,7 +680,7 @@ class PersionalGrouping extends Model
             ->get();
 
         foreach ($groups as $group) {
-            if ($onlyActiveGroups && strtolower((string) ($group->status ?? '')) !== 'active') {
+            if ($onlyActiveGroups && ! self::statusIsActive($group->status)) {
                 continue;
             }
 

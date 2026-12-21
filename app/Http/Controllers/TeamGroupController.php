@@ -4,12 +4,44 @@ namespace App\Http\Controllers;
 
 use App\Http\Responses\BaseResponse;
 use App\Models\TeamGroup;
+use App\Models\LeagueTeam;
+use App\Support\LeagueOwnership;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class TeamGroupController extends Controller
 {
+    /**
+     * Every endpoint here takes a bare id - a team id or a group id - and
+     * nothing used to check who owned it. Any signed-in coach could list,
+     * rename and delete another coach's personnel groups by guessing ids.
+     * The permission middleware is no help: head_coach holds Spatie's '*'
+     * wildcard, so team_group.edit and team_group.delete pass for everyone.
+     *
+     * Ownership runs team -> league -> league.user_id, via the same helper the
+     * league endpoints use, which resolves assistant coaches and QBs through
+     * their head coach.
+     */
+    private function assertTeamIsOwned(int $teamId): LeagueTeam
+    {
+        $team = LeagueTeam::query()->whereKey($teamId)->firstOrFail();
+
+        $league = LeagueOwnership::leagueForHeadCoach((int) $team->league_id);
+        LeagueOwnership::assertLeagueOwnedByHeadCoach($league);
+
+        return $team;
+    }
+
+    /** The same check, reached through the group's own team. */
+    private function assertGroupIsOwned(TeamGroup $group): void
+    {
+        $this->assertTeamIsOwned((int) $group->team_id);
+    }
+
     public function index($teamId)
     {
+        $this->assertTeamIsOwned((int) $teamId);
+
         $teamId = (int) $teamId;
 
         $groups = TeamGroup::where('team_id', $teamId)
@@ -93,9 +125,49 @@ class TeamGroupController extends Controller
         }
     }
 
+    /**
+     * A group may only be Active when its roster is exactly full: a 7/11/12
+     * segment needs exactly that many players.
+     *
+     * This used to demote the group to 'inactive' behind the coach's back. The
+     * row saved fine, but the list defaults to the Active tab, so from the
+     * coach's seat the group they had just saved had vanished. Refuse instead,
+     * and say what is missing - the coach can set Status to Inactive and save
+     * the partial group, which is still a legitimate thing to want.
+     */
+    private function guardRequestedStatus(
+        string $requestedStatus,
+        int $playerCount,
+        int $groupLevel,
+        bool $statusWasRequested
+    ): string {
+        if ($requestedStatus !== 'active' || $playerCount === $groupLevel) {
+            return $requestedStatus;
+        }
+
+        // Only a status the caller actually sent is a choice worth defending.
+        // When none was sent, 'active' is just this controller's default and
+        // there is no coach decision to override - quietly store the group as
+        // inactive, exactly as before, rather than failing a request that
+        // asked for nothing.
+        if (! $statusWasRequested) {
+            return 'inactive';
+        }
+
+        $short = $groupLevel - $playerCount;
+        $detail = $short > 0
+            ? "It has {$playerCount} of {$groupLevel}: add {$short} more player".($short === 1 ? '' : 's').'.'
+            : 'It has '.$playerCount." of {$groupLevel}: remove ".abs($short).' player'.(abs($short) === 1 ? '' : 's').'.';
+
+        throw ValidationException::withMessages([
+            'status' => ["This group cannot be Active until its roster is full. {$detail} You can save it as Inactive and activate it once the roster is complete."],
+        ]);
+    }
+
     public function store(Request $request, $teamId)
     {
         $teamId = (int) $teamId;
+        $this->assertTeamIsOwned($teamId);
 
         $request->validate([
             'group_name'      => 'required|string|max:255',
@@ -117,10 +189,9 @@ class TeamGroupController extends Controller
 
         $playerCount     = count($players);
         $groupLevel      = (int) $request->group_level;
+        $statusWasRequested = $request->filled('status');
         $requestedStatus = $request->status ?? 'active';
-        $finalStatus     = ($requestedStatus === 'active' && $playerCount !== $groupLevel)
-            ? 'inactive'
-            : $requestedStatus;
+        $finalStatus     = $this->guardRequestedStatus($requestedStatus, $playerCount, $groupLevel, $statusWasRequested);
 
         $group = TeamGroup::create([
             'team_id'     => $teamId,
@@ -141,6 +212,7 @@ class TeamGroupController extends Controller
         $id = (int) $id;
 
         $group = TeamGroup::findOrFail($id);
+        $this->assertGroupIsOwned($group);
 
         $request->validate([
             'group_name'      => 'required|string|max:255',
@@ -159,13 +231,11 @@ class TeamGroupController extends Controller
             ->values()
             ->all();
 
+        $statusWasRequested = $request->filled('status');
         $requestedStatus = $request->status ?? $group->status;
         $playerCount = count($players);
         $groupLevel  = (int) $request->group_level;
-        // Cannot be active if player count doesn't match the group size
-        $finalStatus = ($requestedStatus === 'active' && $playerCount !== $groupLevel)
-            ? 'inactive'
-            : $requestedStatus;
+        $finalStatus = $this->guardRequestedStatus((string) $requestedStatus, $playerCount, $groupLevel, $statusWasRequested);
 
         $group->update([
             'group_name'  => $request->group_name,
@@ -184,6 +254,7 @@ class TeamGroupController extends Controller
         $id = (int) $id;
 
         $group = TeamGroup::findOrFail($id);
+        $this->assertGroupIsOwned($group);
         $group->delete();
 
         return new BaseResponse(STATUS_CODE_OK, STATUS_CODE_OK, 'Team group deleted');
@@ -193,7 +264,7 @@ class TeamGroupController extends Controller
     {
         $teamId = (int) $teamId;
 
-        $team = \App\Models\LeagueTeam::findOrFail($teamId);
+        $team = $this->assertTeamIsOwned($teamId);
         $page = max(1, (int) $request->input('page', 1));
         $perPage = max(1, min(500, (int) $request->input('per_page', 10)));
 
@@ -361,6 +432,11 @@ class TeamGroupController extends Controller
             'is_practice'  => 'nullable',
         ]);
 
+        // Copying groups into a game writes rows; scope it to the caller's own
+        // team, and refuse any group id that is not theirs rather than quietly
+        // importing a stranger's roster.
+        $this->assertTeamIsOwned((int) $request->team_id);
+
         $isPractice = filter_var($request->is_practice ?? false, FILTER_VALIDATE_BOOLEAN);
         $teamType   = (int) ($request->team_type ?? 1);
         $gameType   = $isPractice ? 2 : 1;
@@ -370,7 +446,9 @@ class TeamGroupController extends Controller
 
         foreach ($request->group_ids as $groupId) {
             $teamGroup = TeamGroup::find((int) $groupId);
-            if (! $teamGroup) {
+            // Skip anything that is not this team's own group, so a stranger's
+            // id in the list imports nothing rather than copying their roster.
+            if (! $teamGroup || (int) $teamGroup->team_id !== (int) $request->team_id) {
                 $skipped[] = $groupId;
                 continue;
             }
