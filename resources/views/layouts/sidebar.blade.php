@@ -113,7 +113,11 @@
                     </a>
                 </li>
 
-                @hasrole('super_admin')
+                {{-- Same test the route applies (EnsureAdminPanelAccess), so the
+                     item is visible to exactly the people who can open it.
+                     Was @hasrole('super_admin'), which hid it from the live
+                     administrator wherever that role has not been seeded. --}}
+                @if (auth()->user()?->canAccessAdminPanel())
                     <li class="nav-item">
                         <a
                         href="{{ route('admin.subscriptions.index') }}"
@@ -125,7 +129,7 @@
                             </p>
                         </a>
                     </li>
-                @endhasrole
+                @endif
 
                 {{-- Shown to anyone this panel already lets in, which is the same
                      test the route itself applies (EnsureAdminPanelAccess).

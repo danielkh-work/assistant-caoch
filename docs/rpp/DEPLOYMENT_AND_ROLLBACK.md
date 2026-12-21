@@ -128,6 +128,24 @@ needed.
 > permissions: `head_coach` is seeded with Spatie's `'*'` wildcard, so a
 > `permission:` gate passes every coach.
 
+**The same correction was applied to the pre-existing administrative routes** that
+carried `role:super_admin` and were therefore unreachable on any environment without
+that role: the five subscription web screens, the four subscription API routes, the
+pending-signup approval endpoint, and the Subscription Management sidebar item.
+
+> **One prerequisite to check before deploying.** `/api/approve-user/{id}` gained
+> `ensure.active`, matching every other administrative API route — without it a
+> suspended or unapproved administrator could still approve signups and fire their
+> verification emails. `ensure.active` requires `users.status = 'approved'`. Confirm
+> the administrator account's status before deploying:
+>
+> ```sql
+> SELECT id, email, status FROM users WHERE email = 'human@admin.com';
+> ```
+>
+> If it is anything but `approved`, say so rather than changing it — removing
+> `ensure.active` from that one route is a one-line revert.
+
 ---
 
 ## 3. Environment configuration
@@ -219,6 +237,9 @@ Run in order. Stop at the first failure and roll back.
 | 4 | `GET /api/admin/features` as the panel administrator | `200` |
 | 5 | Open `/admin/features` as the panel administrator | Page renders, toggle shows **off**, and a **Feature Settings** item appears in the sidebar |
 | 6 | Open League Settings as a coach | RPP option disabled, "Coming Soon" shown |
+| 6b | Open `/admin/subscriptions` as the panel administrator | Page renders; **Subscription Management** appears in the sidebar |
+| 6c | `GET /api/admin/subscriptions/settings` as the panel administrator | `200` |
+| 6d | `GET /api/approve-user/1` as a coach | `403` |
 | 7 | `GET /api/leagues/{id}/get-suggested-plays` for a league you do **not** own | `403` |
 | 8 | `GET /api/team-groups?team_id={id}` for a team you do **not** own | `403` |
 | 9 | Pre-Season → Groups | Opens on the **All** tab; existing groups all visible |

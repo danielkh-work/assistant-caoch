@@ -127,17 +127,24 @@ Route::middleware(['auth:sanctum', 'ensure.active'])->group(function () {
     Route::get('/leagues/{leagueId}/rpp-mode', [\App\Http\Controllers\Api\FeatureFlagController::class, 'leagueRppMode']);
 });
 
-// Super Admin subscription-override/settings management. Deliberately not
-// behind ensure.subscribed - a Super Admin must be able to manage every
+// Administrator subscription-override/settings management. Deliberately not
+// behind ensure.subscribed - an administrator must be able to manage every
 // account's override even if their own account has no subscription.
 //
-// Gated by role:super_admin, not permission:subscription.override.manage -
+// Gated by admin.panel, not permission:subscription.override.manage -
 // head_coach already holds Spatie's '*' wildcard permission (see
 // UserTypeRolesSeeder's own comment on why: it's a catch-all for other
 // permission-based middleware), which would satisfy ANY permission check,
-// silently defeating a permission-based gate here. A role check has no such
-// wildcard escape hatch.
-Route::middleware(['auth:sanctum', 'ensure.active', 'role:super_admin'])->group(function () {
+// silently defeating a permission-based gate here. admin.panel is not a
+// permission check, so it has no such wildcard escape hatch.
+//
+// Previously role:super_admin. That role comes from SuperAdminRoleSeeder and
+// does not exist on an environment where the seeder has not run, so the gate
+// refused every caller including the platform administrator. admin.panel
+// (super_admin role OR an address in config('admin_panel.emails')) admits the
+// administrator and still refuses every coach. ensure.active stays, so a
+// suspended or unapproved account is refused before it gets here.
+Route::middleware(['auth:sanctum', 'ensure.active', 'admin.panel'])->group(function () {
     Route::get('/admin/subscriptions/head-coaches', [SubscriptionAdminController::class, 'listHeadCoaches']);
     Route::patch('/admin/subscriptions/head-coaches/{id}/override', [SubscriptionAdminController::class, 'updateOverride']);
     Route::get('/admin/subscriptions/settings', [SubscriptionAdminController::class, 'getSettings']);
@@ -395,12 +402,18 @@ Route::post('/integrations/wordpress/subscription', [WordPressSubscriptionSyncCo
 Route::post('/integrations/stripe/webhook', [StripeWebhookController::class, 'handle'])
     ->middleware('throttle:120,1');
 Route::post('/login', [AuthController::class, 'login']);
-// role:super_admin, not permission:pending_user.approve. UserTypeRolesSeeder
+// admin.panel, not permission:pending_user.approve. UserTypeRolesSeeder
 // grants head_coach every permission in the system, so a permission check is
 // no boundary at all against a coach - and approving a pending signup is a
 // platform action, not a coaching one. Head Coach subordinate management runs
 // through add-qb / AssistantCoachController and is unaffected.
-Route::get('/approve-user/{id}', [AuthController::class, 'approveUser'])->middleware(['auth:sanctum', 'role:super_admin']);
+//
+// Was role:super_admin, which refuses everyone wherever that role has not
+// been seeded. ensure.active added to match every other administrative API
+// route: without it a suspended or unapproved administrator could still
+// approve signups and trigger their verification emails.
+Route::get('/approve-user/{id}', [AuthController::class, 'approveUser'])
+    ->middleware(['auth:sanctum', 'ensure.active', 'admin.panel']);
 Route::post('/verify-code', [AuthController::class, 'verifyCode']);
 Route::post('/forget-password',[AuthController::class,'forgotPassword'])->name('forget.change');
 Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('password.reset');
